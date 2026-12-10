@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# One place for the Deno version; keep it in step with .tool-versions.
+env:
+  DENO_VERSION: "2.9.8"
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    # Every folder holding a manifest.yaml is an extension.
+    name: Discover extensions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      extensions: ${{ steps.discover.outputs.extensions }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: discover
+        run: |
+          extensions=$(find . -name manifest.yaml -not -path './.git/*' -not -path '*/.swamp/*' \
+            -exec dirname {} \; | sed 's|^\./||' | sort | jq -R . | jq -sc .)
+          echo "extensions=$extensions" >> "$GITHUB_OUTPUT"
+          echo "Extensions: $extensions"
+
+  extension-check:
+    needs: [discover]
+    if: needs.discover.outputs.extensions != '[]'
+    name: ${{ matrix.extension }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        extension: ${{ fromJson(needs.discover.outputs.extensions) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.extension }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check for deno.json
+        id: deno
+        run: |
+          if [ -f deno.json ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No deno.json in ${{ matrix.extension }}; skipping Deno tasks"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        if: steps.deno.outputs.present == 'true'
+        with:
+          deno-version: ${{ env.DENO_VERSION }}
+      - name: deno check
+        if: steps.deno.outputs.present == 'true'
+        run: deno task check
+      - name: deno lint
+        if: steps.deno.outputs.present == 'true'
+        run: deno task lint
+      - name: deno fmt
+        if: steps.deno.outputs.present == 'true'
+        run: deno task fmt:check
+      - name: deno test
+        if: steps.deno.outputs.present == 'true'
+        run: deno task test
+
+  quality:
+    # The registry's own quality rubric. Needs a Swamp Club API key; skipped
+    # (not failed) until the SWAMP_API_KEY repository secret exists.
+    needs: [discover]
+    if: needs.discover.outputs.extensions != '[]'
+    name: quality ${{ matrix.extension }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        extension: ${{ fromJson(needs.discover.outputs.extensions) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.extension }}
+    steps:
+      - name: Check for credentials
+        id: creds
+        working-directory: .
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+        run: |
+          if [ -n "$SWAMP_API_KEY" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else
+            echo "::notice::SWAMP_API_KEY is not set; skipping the quality rubric"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.creds.outputs.present == 'true'
+      - name: Install swamp
+        if: steps.creds.outputs.present == 'true'
+        uses: swamp-club/setup-swamp@17127b7554de0c07aa413ace39fcf6c104ffc3f7 # v0.1.1
+        with:
+          api-key: ${{ secrets.SWAMP_API_KEY }}
+      - name: swamp extension quality
+        if: steps.creds.outputs.present == 'true'
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+        run: swamp extension quality manifest.yaml
+
+  ci-gate:
+    # A single, stable check name for branch protection.
+    name: CI Gate
+    needs: [discover, extension-check, quality]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: All required jobs passed
+        env:
+          DISCOVER: ${{ needs.discover.result }}
+          EXT_CHECK: ${{ needs.extension-check.result }}
+          QUALITY: ${{ needs.quality.result }}
+        run: |
+          echo "discover=$DISCOVER extension-check=$EXT_CHECK quality=$QUALITY"
+          [ "$DISCOVER" = "success" ] || exit 1
+          [ "$EXT_CHECK" = "success" ] || exit 1
+          case "$QUALITY" in
+            success|skipped) ;;
+            *) exit 1 ;;
+          esac

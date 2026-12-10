@@ -1,0 +1,24 @@
+name: Feature request
+description: Suggest an improvement or new capability for an extension
+labels: ["enhancement"]
+body:
+  - type: input
+    id: extension
+    attributes:
+      label: Extension
+      placeholder: "@rogueco/vpn-tunnel (or new extension)"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Use placeholder hostnames/addresses (e.g. example.com, 192.0.2.10).
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+    validations:
+      required: false

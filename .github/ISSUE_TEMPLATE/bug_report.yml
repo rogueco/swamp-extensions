@@ -1,0 +1,44 @@
+name: Bug report
+description: Report a problem with an extension in this repository
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Redact before you post.** Remove internal hostnames, IP addresses, and
+        VPN details from logs. Never paste a VPN profile, certificate, key, or
+        password. For security vulnerabilities, use
+        [private vulnerability reporting](https://github.com/rogueco/swamp-extensions/security/advisories/new)
+        instead.
+  - type: input
+    id: extension
+    attributes:
+      label: Extension
+      placeholder: "@rogueco/vpn-tunnel"
+    validations:
+      required: true
+  - type: input
+    id: method
+    attributes:
+      label: Method and command
+      placeholder: "swamp behavior run office-vpn ensure"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Include redacted logs or error output.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "OS, swamp version, Docker version (if applicable)"

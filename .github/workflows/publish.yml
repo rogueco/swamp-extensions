@@ -1,0 +1,104 @@
+name: Publish Extension
+
+on:
+  workflow_dispatch:
+    inputs:
+      extension:
+        description: "Extension folder name (e.g. vpn-tunnel)"
+        required: true
+        type: string
+      channel:
+        description: "Release channel"
+        required: true
+        default: "stable"
+        type: choice
+        options:
+          - stable
+          - rc
+          - beta
+      dry_run:
+        description: "Dry run only (validate without uploading)"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  DENO_VERSION: "2.9.8"
+
+jobs:
+  publish:
+    name: Publish ${{ inputs.extension }}
+    environment: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Validate extension path
+        id: ext
+        env:
+          EXT: ${{ inputs.extension }}
+        run: |
+          case "$EXT" in
+            ""|*/*|*..*)
+              echo "::error::extension must be a single top-level folder name"
+              exit 1
+              ;;
+          esac
+          if [ ! -f "$EXT/manifest.yaml" ]; then
+            echo "::error::$EXT/manifest.yaml not found"
+            exit 1
+          fi
+          echo "dir=$EXT" >> "$GITHUB_OUTPUT"
+          if [ -f "$EXT/deno.json" ]; then
+            echo "has_deno=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_deno=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        if: steps.ext.outputs.has_deno == 'true'
+        with:
+          deno-version: ${{ env.DENO_VERSION }}
+
+      - name: Run Deno checks
+        if: steps.ext.outputs.has_deno == 'true'
+        working-directory: ${{ steps.ext.outputs.dir }}
+        run: |
+          deno task check
+          deno task lint
+          deno task fmt:check
+          deno task test
+
+      - name: Install swamp
+        uses: swamp-club/setup-swamp@17127b7554de0c07aa413ace39fcf6c104ffc3f7 # v0.1.1
+        with:
+          api-key: ${{ secrets.SWAMP_API_KEY }}
+
+      - name: Check formatting and quality
+        working-directory: ${{ steps.ext.outputs.dir }}
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+        run: |
+          swamp extension fmt manifest.yaml --check
+          swamp extension quality manifest.yaml
+
+      - name: Push extension
+        working-directory: ${{ steps.ext.outputs.dir }}
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+          CHANNEL: ${{ inputs.channel }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -- manifest.yaml
+          if [ "$CHANNEL" != "stable" ]; then
+            set -- "$@" --channel "$CHANNEL"
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            swamp extension push "$@" --dry-run
+          else
+            swamp extension push "$@" --yes
+          fi

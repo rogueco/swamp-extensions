@@ -1,0 +1,37 @@
+manifestVersion: 1
+name: "@rogueco/vpn-tunnel"
+license: MIT
+version: "2026.12.10.1"
+description: |
+  Reach hosts behind an OpenVPN VPN from swamp. One model instance is one
+  named tunnel for one VPN profile, run as an OpenVPN 2.6 (OpenSSL 3) Docker
+  container on its own Docker network. Use it through local port forwards, a
+  SOCKS5 proxy, or exec inside the tunnel; status probes declared host:port
+  targets over TCP.
+
+  The profile and any username/password come from a swamp vault at run time
+  and reach the container only over docker exec stdin, into a tmpfs. They are
+  never logged, put on a command line, or written into resource data.
+
+  ## Quick Start
+
+  ```bash
+  swamp extension pull @rogueco/vpn-tunnel
+  cat my-profile.ovpn | swamp vault put default my-vpn-profile
+  swamp behavior create @rogueco/vpn-tunnel office-vpn \
+    --global-arg 'profile=${{ vault.get(default, my-vpn-profile) }}'
+  swamp behavior run office-vpn ensure
+  swamp behavior run office-vpn status
+  swamp behavior run office-vpn down
+  ```
+repository: "https://github.com/rogueco/swamp-extensions"
+models:
+  - vpn_tunnel.ts
+additionalFiles:
+  - README.md
+  - LICENSE.md
+labels:
+  - vpn
+  - openvpn
+  - docker
+  - networking

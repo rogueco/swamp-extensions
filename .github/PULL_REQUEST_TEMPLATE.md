@@ -1,0 +1,12 @@
+## Summary
+
+- Extension(s) affected:
+- What changed and why:
+
+## Checklist
+
+- [ ] Extension stays self-contained in its own folder
+- [ ] `deno task check`, `deno task lint`, `deno task fmt:check`, and `deno task test` pass
+- [ ] `swamp extension quality manifest.yaml` passes
+- [ ] `version` in `manifest.yaml` (and model `version`, if applicable) bumped and `RELEASE_NOTES.md` updated when behavior changes
+- [ ] Docs and tests use placeholder values only (RFC 5737 addresses, `example.com`), never real infrastructure or secrets
