@@ -27,7 +27,7 @@ jobs:
     outputs:
       extensions: ${{ steps.discover.outputs.extensions }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: discover
         run: |
           extensions=$(find . -name manifest.yaml -not -path './.git/*' -not -path '*/.swamp/*' \
@@ -49,7 +49,7 @@ jobs:
       run:
         working-directory: ${{ matrix.extension }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check for deno.json
         id: deno
         run: |
@@ -102,7 +102,7 @@ jobs:
             echo "::notice::SWAMP_API_KEY is not set; skipping the quality rubric"
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.creds.outputs.present == 'true'
       - name: Install swamp
         if: steps.creds.outputs.present == 'true'
