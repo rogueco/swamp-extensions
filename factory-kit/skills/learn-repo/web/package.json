@@ -1,0 +1,11 @@
+{
+  "dependencies": {
+    "eslint": "10.17.0",
+    "eslint-plugin-vue": "10.13.0",
+    "eslint-plugin-vuejs-accessibility": "2.6.3",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.76.0",
+    "vue-eslint-parser": "10.5.1"
+  }
+}

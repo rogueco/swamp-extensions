@@ -1,0 +1,62 @@
+manifestVersion: 1
+name: "@rogueco/factory-kit"
+version: "2026.12.27.4"
+license: MIT
+repository: "https://github.com/rogueco/swamp-extensions"
+dependencies:
+  - "@swamp/git"
+  - "@swamp/agent-runner"
+description: |
+  A neutral, reusable Software Development Lifecycle (SDLC) kit for Swamp
+  repositories: delivery (guided, delegated, full-delivery, design-only), code audits,
+  and defensive pen-testing. Includes a configurable model orchestration layer
+  (high/xhigh lead developer, low-effort implementer, multi-model adversarial
+  review council), Minto/EARS/Shape Up/Diataxis writing checks, deterministic
+  Mermaid PR diagrams, and observation-only eval scorecards.
+behaviors:
+  - factory_kit.ts
+  - factory_improve.ts
+workflows:
+  - workflow-factory-improve.yaml
+  - workflow-factory-preflight.yaml
+  - workflow-factory-deliver.yaml
+  - workflow-factory-audit.yaml
+skills:
+  - factory-improve
+  - setup-factory
+  - learn-repo
+  - ticket-outcome
+  - domain-design
+  - converge-loop
+  - council-review
+  - outcome-verify
+  - formal-model
+  - code-audit
+  - pen-test
+  - pr-writeup
+additionalFiles:
+  - README.md
+  - docs/cli.md
+  - docs/first-ticket.md
+  - docs/first-ticket.yaml
+  - docs/storage.md
+  - docs/development.md
+  - docs/verification.md
+  - docs/quality-backlog.md
+  - LICENSE
+  - profile.example.yaml
+  - scorecards/v1.json
+  - scripts/factory.ts
+  - scripts/setup.ts
+  - scripts/signal.ts
+  - scripts/orchestrate.ts
+  - scripts/squeeze.ts
+  - scripts/coordination.ts
+  - RELEASE_NOTES.md
+labels:
+  - sdlc
+  - factory
+  - ddd
+  - council
+  - security
+  - evaluation

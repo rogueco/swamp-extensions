@@ -1,0 +1,29 @@
+name: Verify Factory Kit
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        with:
+          deno-version: "2.9.8"
+      - name: Install pinned Betterleaks and check synthetic scan results
+        run: python3 -I skills/setup-factory/betterleaks.py --install
+      - run: deno ci
+      - run: deno task check && deno task lint && deno task fmt:check
+      - run: deno task test
+      - run: deno task test:analysis && deno task test:improvement && deno task test:sync && deno task test:cleanup
+      - name: Check delivery model and named mutations
+        run: |
+          export TLA2TOOLS_JAR="$RUNNER_TEMP/tla2tools.jar"
+          curl -fsSL https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar -o "$TLA2TOOLS_JAR"
+          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $TLA2TOOLS_JAR" | shasum -a 256 -c -
+          python3 skills/formal-model/budget.py "$(python3 -c 'import uuid; print(uuid.uuid4())')" 180 -- bash -c 'bash formal/delivery-lifecycle/check.sh && bash formal/delivery-lifecycle/check-mutations.sh'

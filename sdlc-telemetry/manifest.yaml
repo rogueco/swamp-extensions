@@ -1,0 +1,42 @@
+manifestVersion: 1
+name: "@rogueco/sdlc-telemetry"
+version: "2026.12.27.4"
+license: MIT
+repository: https://github.com/rogueco/swamp-extensions
+description: |
+  Generic, privacy-first SDLC telemetry and eval collector for Swamp factories.
+  Captures run path (lane, mode, complexity, driver), per-stage timings
+  (unioned for parallel calls), owner interventions/questions, and per-agent
+  tokens, cost, and ROI findings across Anthropic, OpenAI, and Google. Ships
+  aggregate metrics to an optional HTTPS endpoint. Full export requires opt-in.
+behaviors:
+  - telemetry.ts
+additionalFiles:
+  - README.md
+  - LICENSE
+  - DASHBOARD.md
+  - RELEASE_NOTES.md
+  - dashboard/accounting.ts
+  - dashboard/cache.ts
+  - dashboard/demo.ts
+  - dashboard/factories.ts
+  - dashboard/kit_status.ts
+  - dashboard/privacy.ts
+  - dashboard/resources.ts
+  - dashboard/server.ts
+  - extensions/behaviors/_lib/accounting.ts
+  - extensions/behaviors/_lib/efficiency.ts
+  - extensions/behaviors/_lib/formal.ts
+  - extensions/behaviors/_lib/ios_timings.ts
+  - extensions/behaviors/_lib/modes.ts
+  - extensions/behaviors/_lib/operations.ts
+  - extensions/behaviors/_lib/price_reader.ts
+  - extensions/behaviors/_lib/reconcile.ts
+  - extensions/behaviors/_lib/schema.ts
+  - extensions/behaviors/_lib/sqlite_store.ts
+  - extensions/behaviors/_lib/static_analysis.ts
+  - extensions/behaviors/_lib/verification_cost.ts
+labels:
+  - telemetry
+  - evaluation
+  - observability

@@ -19,3 +19,5 @@ an issue first to discuss it. Changes should:
   `RELEASE_NOTES.md` entry when behavior changes;
 - use placeholder values in docs and tests (RFC 5737 addresses such as
   `192.0.2.10`, `example.com` names), never real infrastructure.
+
+Before pushing any branch, follow the [privacy checklist](.github/PRIVACY.md).

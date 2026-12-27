@@ -1,0 +1,23 @@
+id: 94ba61bd-e5c0-473f-8cb4-b17b41652454
+name: "@rogueco/factory-improve"
+description: Mine recurring findings and replay local checks independently of delivery.
+inputs:
+  type: object
+  properties:
+    mode:
+      type: string
+      default: manual
+      enum: [manual, scheduled]
+jobs:
+  - name: improvement
+    steps:
+      - name: collect-and-evaluate
+        task:
+          type: behavior
+          behaviorType: '@rogueco/factory-kit/improvement'
+          behaviorName: factory-improvement
+          methodName: improve
+          inputs:
+            mode: '${{ inputs.mode }}'
+        dependsOn: []
+        allowFailure: false

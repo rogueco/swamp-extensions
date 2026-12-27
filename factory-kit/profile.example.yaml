@@ -1,0 +1,30 @@
+schemaVersion: 2
+project:
+  name: example-app
+delivery:
+  defaultLane: guided
+  lanes:
+    guided: {designApproval: owner, publishPullRequest: false}
+    delegated: {designApproval: recommended, escalateMaterialDecisions: true, publishPullRequest: false}
+    # Explicit per ticket. Follow recommendations and park exceptions without a signal.
+    full-delivery: {designApproval: recommended, escalateMaterialDecisions: true, publishPullRequest: false, merge: false, deploy: false}
+    design-only: {implementation: false}
+  driver: opus
+  availableProviders: [anthropic, openai, google]
+  auth: cli
+  longHelperCacheTrial: []
+  advisoryEquivalentUsd: 15
+  formalBudgetSeconds: 1800
+targets:
+  - name: api
+    kind: backend
+    repoPath: ../example-api
+    baseBranch: main
+    stage5Gates:
+      - id: vet
+        kind: typecheck
+        command: go vet ./...
+      - id: suite
+        kind: test
+        command: go test -json -count=1 ./...
+        timeoutSeconds: 1800

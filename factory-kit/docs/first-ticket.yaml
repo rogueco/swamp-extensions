@@ -1,0 +1,16 @@
+workItem: first-help
+lane: guided
+complexity: small
+goal: Help new users get a working example from the README.
+criteria:
+  - "Usage: When a reader opens the README, they see a minimal example using the existing public interface."
+  - "Usage: When the documented example runs, its output matches the example in the README."
+  - "Regression: The existing automated suite passes without changes to production behaviour."
+outOfScope: New endpoints, dependencies, configuration changes and publication.
+watchOutFor: Use synthetic data and an offline example. Keep existing installation instructions.
+appetite: One hour
+ticketBrief: |
+  Add a minimal example to the README using the project's existing public interface.
+  Show its expected output and check it locally using synthetic input.
+  Preserve existing installation instructions, dependencies and runtime behaviour.
+  Run the normal verification suite. Leave publication to the owner.

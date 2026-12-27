@@ -1,0 +1,19 @@
+manifestVersion: 1
+name: "@rogueco/llm-pricing"
+version: "2026.12.27.4"
+license: MIT
+repository: "https://github.com/rogueco/swamp-extensions"
+description: |
+  Daily text model price catalogue for Anthropic, Google and OpenAI.
+  Tracks published rates, estimates token costs, compares models and holds
+  exceptional changes for review. No provider credentials required.
+behaviors:
+  - pricing.ts
+additionalFiles:
+  - README.md
+  - LICENSE
+  - RELEASE_NOTES.md
+labels:
+  - pricing
+  - llm
+  - finops

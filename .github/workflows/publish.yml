@@ -10,38 +10,55 @@ on:
       channel:
         description: "Release channel"
         required: true
-        default: "stable"
+        default: "rc"
         type: choice
         options:
           - stable
           - rc
           - beta
       dry_run:
-        description: "Dry run only (validate without uploading)"
+        description: "Validate locally on the runner without uploading"
         required: true
         default: true
         type: boolean
 
 permissions:
   contents: read
+  actions: read
 
 env:
   DENO_VERSION: "2.9.8"
 
 jobs:
-  publish:
-    name: Publish ${{ inputs.extension }}
-    environment: publish
+  validate:
+    name: Check release and optionally upload
+    if: github.ref == 'refs/heads/main'
+    environment: ${{ inputs.dry_run && 'validation' || 'publish' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Require successful main CI on this exact commit before upload
+        if: inputs.dry_run == false
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&per_page=1" |
+            jq -e --arg sha "$GITHUB_SHA" '.workflow_runs[0] | .head_sha == $sha and .conclusion == "success"' >/dev/null
+      - name: Check the Git snapshot for private files and credentials
+        run: |
+          python3 -I factory-kit/skills/setup-factory/betterleaks.py --install
+          python3 -I .github/check-privacy.py head
 
       - name: Validate extension path
         id: ext
         env:
           EXT: ${{ inputs.extension }}
         run: |
+          [[ "$EXT" =~ ^[a-z0-9][a-z0-9-]*$ && ! -L "$EXT" ]] || exit 1
           case "$EXT" in
             ""|*/*|*..*)
               echo "::error::extension must be a single top-level folder name"
@@ -64,6 +81,10 @@ jobs:
         with:
           deno-version: ${{ env.DENO_VERSION }}
 
+      - name: Verify Factory Kit helpers before staging
+        if: steps.ext.outputs.dir == 'factory-kit'
+        working-directory: factory-kit
+        run: deno task test:analysis && deno task test:improvement && deno task test:sync && deno task test:cleanup
       - name: Run Deno checks
         if: steps.ext.outputs.has_deno == 'true'
         working-directory: ${{ steps.ext.outputs.dir }}
@@ -75,30 +96,34 @@ jobs:
 
       - name: Install swamp
         uses: swamp-club/setup-swamp@17127b7554de0c07aa413ace39fcf6c104ffc3f7 # v0.1.1
-        with:
-          api-key: ${{ secrets.SWAMP_API_KEY }}
 
-      - name: Check formatting and quality
-        working-directory: ${{ steps.ext.outputs.dir }}
+      - name: Stage and verify release archive
+        id: staged
         env:
-          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+          SWAMP_API_KEY: ${{ secrets.SWAMP_VALIDATION_API_KEY }}
+          CHECK_PACKAGED_WORKFLOW: "1"
+        if: steps.ext.outputs.dir == 'factory-kit' || steps.ext.outputs.dir == 'sdlc-telemetry' || steps.ext.outputs.dir == 'llm-pricing'
+        working-directory: ${{ steps.ext.outputs.dir }}
+        run: python3 -I ../.github/check-extension.py
+      - name: Check formatting and quality
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_VALIDATION_API_KEY }}
+        if: steps.ext.outputs.dir != 'factory-kit' && steps.ext.outputs.dir != 'sdlc-telemetry' && steps.ext.outputs.dir != 'llm-pricing'
+        working-directory: ${{ steps.ext.outputs.dir }}
         run: |
           swamp extension fmt manifest.yaml --check
           swamp extension quality manifest.yaml
 
+
       - name: Push extension
-        working-directory: ${{ steps.ext.outputs.dir }}
+        if: inputs.dry_run == false && github.ref == 'refs/heads/main'
+        working-directory: ${{ steps.staged.outputs.directory || steps.ext.outputs.dir }}
         env:
           SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
           CHANNEL: ${{ inputs.channel }}
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -- manifest.yaml
           if [ "$CHANNEL" != "stable" ]; then
             set -- "$@" --channel "$CHANNEL"
           fi
-          if [ "$DRY_RUN" = "true" ]; then
-            swamp extension push "$@" --dry-run
-          else
-            swamp extension push "$@" --yes
-          fi
+          swamp extension push "$@" --yes
