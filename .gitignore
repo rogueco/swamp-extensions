@@ -27,3 +27,24 @@
 
 # Git worktrees for isolated development
 .worktrees/
+
+# Private controller configuration, operational reports and state.
+local-reports/
+.workspaces/
+.factory-worktrees/
+.env
+.env.*
+*.sqlite*
+*.db
+*.jsonl
+*.har
+*.log
+*.pem
+*.key
+*.p12
+*.pfx
+factory-kit.yaml
+kit-local.json
+kit.lock.json
+dashboard.json
+lifecycle-walkthrough.html

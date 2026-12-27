@@ -1,0 +1,42 @@
+{
+  "id": "factory-kit-delivery",
+  "version": 1,
+  "criteria": [
+    {
+      "id": "independent-checks-passed",
+      "description": "Independent machine checks passed on the exact published SHA",
+      "rule": { "op": "isTrue", "path": "verification.passed" }
+    },
+    {
+      "id": "nonzero-tests",
+      "description": "Independent verification ran at least one real test",
+      "rule": { "op": "gte", "path": "verification.testCount", "value": 1 }
+    },
+    {
+      "id": "ddd-review-clean",
+      "description": "No unresolved critical or high DDD/architecture findings remain",
+      "rule": { "op": "eq", "path": "review.unresolvedHigh", "value": 0 }
+    },
+    {
+      "id": "converged-within-budget",
+      "description": "Convergence loop finished within configured round limit",
+      "rule": { "op": "lte", "path": "review.rounds", "value": 5 }
+    },
+    {
+      "id": "writing-checks-passed",
+      "description": "Ticket and PR write-ups passed deterministic Minto/EARS/Shape Up checks",
+      "rule": { "op": "isTrue", "path": "writing.passed" }
+    },
+    {
+      "id": "outcome-verified-cross-provider",
+      "description": "An independent model family verified the PR meets the ticket Goal and EARS criteria",
+      "rule": { "op": "isTrue", "path": "outcome.passed" }
+    },
+    {
+      "id": "mermaid-explainer-included",
+      "description": "Draft PR includes a generated Mermaid How it works diagram (informational)",
+      "informational": true,
+      "rule": { "op": "isTrue", "path": "pr.hasMermaid" }
+    }
+  ]
+}

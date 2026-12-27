@@ -1,0 +1,10 @@
+.swamp/
+.factory-worktrees/
+__pycache__/
+*.py[cod]
+.DS_Store
+node_modules/
+*.sqlite*
+/states/
+/local-reports/
+!/skills/converge-loop/cache-trial/.claude/

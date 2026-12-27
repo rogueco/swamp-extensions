@@ -2,19 +2,40 @@
 
 [![CI](https://github.com/rogueco/swamp-extensions/actions/workflows/ci.yml/badge.svg)](https://github.com/rogueco/swamp-extensions/actions/workflows/ci.yml)
 
-Extensions for [swamp](https://github.com/swamp-club/swamp), published to the
-[Swamp Club registry](https://swamp-club.com) under `@rogueco`.
+Extensions for [Swamp](https://github.com/swamp-club/swamp) under the
+`@rogueco` namespace. Released versions are available on the
+[Swamp Club registry](https://swamp-club.com).
 
 ## Model Extensions
 
 | Extension                                | Description                                                                                                                                                     | Dependencies                     |
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
 | [`@rogueco/vpn-tunnel`](vpn-tunnel/)     | Reach hosts behind an OpenVPN VPN: one named tunnel per profile in an OpenVPN 2.6 container, with port forwards, a SOCKS5 proxy, exec and TCP reachability probes | None (shells out to `docker`)    |
+| [`@rogueco/factory-kit`](factory-kit/) | Release candidate. Coordinate ticket design, implementation, independent review and verified delivery. | `@swamp/git`, `@swamp/agent-runner` |
+| [`@rogueco/sdlc-telemetry`](sdlc-telemetry/) | Release candidate. Record delivery metrics and review them in the optional [local dashboard](sdlc-telemetry/DASHBOARD.md). | SQLite via Deno |
+| [`@rogueco/llm-pricing`](llm-pricing/) | Release candidate. Maintains a daily text-token price catalogue with history, estimates and model comparisons. | Public price feeds for sync only |
+
+For ticket delivery, see the [factory command guide](factory-kit/docs/cli.md).
+The dashboard can also [run independently](sdlc-telemetry/DASHBOARD.md).
+
+## Try the delivery tools
+
+Start with [Factory Kit’s first controller](factory-kit/docs/cli.md) on macOS or Linux.
+After the registry releases are available, you can try a Guided plan, a replay,
+a synthetic price and a first advisory report without an AI account.
+For independent use, see [record one run](sdlc-telemetry/README.md) or
+[build a pricing catalogue](llm-pricing/README.md). Keep controllers private
+and separate from this distribution repository.
 
 ## Install
 
+Use a signed-in Swamp CLI with network access. Check `swamp --version`, run `swamp auth login` and verify with `swamp auth whoami`. For a new controller create an empty private directory and run `swamp repo init --tool codex` there. Use `--tool claude` for Claude or `--tool none` for standalone pricing and telemetry.
+
 ```sh
 swamp extension pull @rogueco/vpn-tunnel
+swamp extension pull @rogueco/factory-kit
+swamp extension pull @rogueco/sdlc-telemetry
+swamp extension pull @rogueco/llm-pricing
 ```
 
 To let swamp auto-resolve `@rogueco/*` extensions on first use without an
@@ -26,19 +47,9 @@ swamp extension trust add @rogueco
 
 ## Layout
 
-Each extension lives in its own folder, and each folder is a self-contained
-swamp repository:
-
-```
-<extension>/
-  .swamp.yaml           swamp repo marker
-  manifest.yaml         name, version, description, files to publish
-  deno.json, deno.lock  strict type checking and the check/lint/fmt/test tasks
-  README.md             usage, published with the extension
-  LICENSE.md            the extension's own licence
-  RELEASE_NOTES.md      newest version first
-  extensions/models/    model source, `_lib/` helpers and `_test.ts` files
-```
+Each extension has its own directory with a manifest, source, tests, documentation
+and licence. Factory Kit and SDLC Telemetry use `extensions/behaviors/`. Their
+release checks create disposable Swamp repositories to build the packages.
 
 ## Development
 
@@ -49,16 +60,20 @@ deno task check
 deno task lint
 deno task fmt:check
 deno task test
-swamp extension quality manifest.yaml
-swamp extension push manifest.yaml --dry-run
 ```
 
-CI runs the same four Deno tasks for every extension on each pull request and
-push to `main`, plus `swamp extension quality` when a `SWAMP_API_KEY` secret is
-configured.
+For Factory Kit, SDLC Telemetry or LLM Pricing, run the package checks from its directory.
+
+```sh
+python3 -I ../.github/check-extension.py
+```
+
+Sign in to Swamp first. This checks the staged manifest and tests the extracted package. Use the
+shared publish workflow for releases. Other extensions can run
+`swamp extension quality manifest.yaml` from their own Swamp repository.
 
 ## Licensing
 
-Every extension carries its own `LICENSE.md`. Repository tooling and
-documentation outside the extension folders are under the root
+Each extension carries its own `LICENSE` or `LICENSE.md`. Repository tooling
+and documentation outside the extension folders are under the root
 [LICENSE](LICENSE).

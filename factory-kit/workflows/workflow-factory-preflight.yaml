@@ -1,0 +1,64 @@
+id: 4773ed3a-25a5-4e94-8e43-c65498be35d5
+name: "@rogueco/factory-preflight"
+description: >-
+  Pre-run shaping check: validates the ticket outcome with deterministic
+  Minto/EARS/Shape Up rules (no model call) for any delivery mode.
+inputs:
+  type: object
+  properties:
+    workItem:
+      type: string
+      pattern: '^[a-z][a-z0-9-]{0,62}$'
+    lane:
+      type: string
+      default: guided
+      enum:
+        - delegated
+        - guided
+        - full-delivery
+        - design-only
+        - shaped
+        - design-gate
+        - direct
+    goal:
+      type: string
+      minLength: 1
+    criteria:
+      type: array
+      items:
+        type: string
+    outOfScope:
+      type: string
+      default: ''
+    watchOutFor:
+      type: string
+      default: ''
+    appetite:
+      type: string
+      default: ''
+    kitBehaviorName:
+      type: string
+      default: factory-kit-delivery
+  required:
+    - workItem
+    - goal
+    - criteria
+jobs:
+  - name: preflight
+    description: Validate ticket outcome deterministically before starting delivery.
+    steps:
+      - name: validate-ticket
+        task:
+          type: behavior
+          behaviorType: '@rogueco/factory-kit/delivery'
+          behaviorName: '${{ inputs.kitBehaviorName }}'
+          methodName: validate_ticket
+          inputs:
+            workItem: '${{ inputs.workItem }}'
+            goal: '${{ inputs.goal }}'
+            criteria: '${{ inputs.criteria }}'
+            outOfScope: '${{ inputs.outOfScope }}'
+            watchOutFor: '${{ inputs.watchOutFor }}'
+            appetite: '${{ inputs.appetite }}'
+        dependsOn: []
+        allowFailure: false

@@ -28,6 +28,13 @@ jobs:
       extensions: ${{ steps.discover.outputs.extensions }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check the Git snapshot for private files and credentials
+        run: |
+          python3 -I factory-kit/skills/setup-factory/betterleaks.py --install
+          python3 -I .github/check-privacy.py head
+          python3 -I .github/test-privacy.py
       - id: discover
         run: |
           extensions=$(find . -name manifest.yaml -not -path './.git/*' -not -path '*/.swamp/*' \
@@ -50,19 +57,27 @@ jobs:
         working-directory: ${{ matrix.extension }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Check for deno.json
         id: deno
         run: |
           if [ -f deno.json ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::No deno.json in ${{ matrix.extension }}; skipping Deno tasks"
+            echo "::notice::No deno.json in this extension"
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         if: steps.deno.outputs.present == 'true'
         with:
           deno-version: ${{ env.DENO_VERSION }}
+      - name: Install and verify pinned Betterleaks for Factory Kit
+        if: matrix.extension == 'factory-kit'
+        run: python3 -I skills/setup-factory/betterleaks.py --install
+      - name: Test Factory Kit helpers
+        if: matrix.extension == 'factory-kit'
+        run: deno task test:analysis && deno task test:improvement && deno task test:sync && deno task test:cleanup
       - name: deno check
         if: steps.deno.outputs.present == 'true'
         run: deno task check
@@ -76,9 +91,15 @@ jobs:
         if: steps.deno.outputs.present == 'true'
         run: deno task test
 
+      - name: Check delivery model and named mutations
+        if: matrix.extension == 'factory-kit'
+        run: |
+          export TLA2TOOLS_JAR="$RUNNER_TEMP/tla2tools.jar"
+          curl -fsSL https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar -o "$TLA2TOOLS_JAR"
+          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $TLA2TOOLS_JAR" | shasum -a 256 -c -
+          python3 skills/formal-model/budget.py "$(python3 -c 'import uuid; print(uuid.uuid4())')" 180 -- bash -c 'bash formal/delivery-lifecycle/check.sh && bash formal/delivery-lifecycle/check-mutations.sh'
+
   quality:
-    # The registry's own quality rubric. Needs a Swamp Club API key; skipped
-    # (not failed) until the SWAMP_API_KEY repository secret exists.
     needs: [discover]
     if: needs.discover.outputs.extensions != '[]'
     name: quality ${{ matrix.extension }}
@@ -92,48 +113,65 @@ jobs:
       run:
         working-directory: ${{ matrix.extension }}
     steps:
-      - name: Check for credentials
-        id: creds
-        working-directory: .
-        env:
-          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
-        run: |
-          if [ -n "$SWAMP_API_KEY" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else
-            echo "::notice::SWAMP_API_KEY is not set; skipping the quality rubric"
-            echo "present=false" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: steps.creds.outputs.present == 'true'
-      - name: Install swamp
-        if: steps.creds.outputs.present == 'true'
-        uses: swamp-club/setup-swamp@17127b7554de0c07aa413ace39fcf6c104ffc3f7 # v0.1.1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          api-key: ${{ secrets.SWAMP_API_KEY }}
-      - name: swamp extension quality
-        if: steps.creds.outputs.present == 'true'
+          persist-credentials: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        with:
+          deno-version: ${{ env.DENO_VERSION }}
+      - name: Verify the pinned archive scanner
+        if: matrix.extension == 'factory-kit' || matrix.extension == 'sdlc-telemetry' || matrix.extension == 'llm-pricing'
+        run: python3 -I ../factory-kit/skills/setup-factory/betterleaks.py --install
+      - name: Verify shared pricing and accounting readers
+        run: |
+          cmp ../llm-pricing/extensions/behaviors/_lib/pricing.ts ../factory-kit/skills/setup-factory/price_reader.ts
+          cmp ../llm-pricing/extensions/behaviors/_lib/pricing.ts ../sdlc-telemetry/extensions/behaviors/_lib/price_reader.ts
+          cmp ../factory-kit/skills/setup-factory/accounting.ts ../sdlc-telemetry/extensions/behaviors/_lib/accounting.ts
+
+  packages:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [extension-check, quality]
+    environment: validation
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        with:
+          deno-version: ${{ env.DENO_VERSION }}
+      - uses: swamp-club/setup-swamp@17127b7554de0c07aa413ace39fcf6c104ffc3f7
+      - run: python3 -I factory-kit/skills/setup-factory/betterleaks.py --install
+      - name: Verify actual archives and run the packaged workflow with test seats
         env:
-          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
-        run: swamp extension quality manifest.yaml
+          SWAMP_API_KEY: ${{ secrets.SWAMP_VALIDATION_API_KEY }}
+          CHECK_PACKAGED_WORKFLOW: "1"
+        run: |
+          for ext in factory-kit sdlc-telemetry llm-pricing; do
+            mkdir "$RUNNER_TEMP/$ext"
+            (cd "$ext" && RUNNER_TEMP="$RUNNER_TEMP/$ext" python3 -I ../.github/check-extension.py)
+          done
+      - name: Test first use in a disposable account without credentials
+        run: python3 -I .github/test-onboarding.py "$RUNNER_TEMP"
 
   ci-gate:
-    # A single, stable check name for branch protection.
+    # Stable status required by the main branch ruleset.
     name: CI Gate
     needs: [discover, extension-check, quality]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     permissions: {}
     steps:
-      - name: All required jobs passed
+      - name: Require successful discovery, tests and quality checks
         env:
           DISCOVER: ${{ needs.discover.result }}
           EXT_CHECK: ${{ needs.extension-check.result }}
           QUALITY: ${{ needs.quality.result }}
         run: |
           echo "discover=$DISCOVER extension-check=$EXT_CHECK quality=$QUALITY"
-          [ "$DISCOVER" = "success" ] || exit 1
-          [ "$EXT_CHECK" = "success" ] || exit 1
-          case "$QUALITY" in
-            success|skipped) ;;
-            *) exit 1 ;;
-          esac
+          [[ "$DISCOVER" == success && "$EXT_CHECK" == success && "$QUALITY" == success ]]

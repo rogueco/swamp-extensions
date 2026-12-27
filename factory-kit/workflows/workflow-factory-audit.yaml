@@ -1,0 +1,45 @@
+id: 393a46c6-64e7-4d73-a619-5ae08a3e6a5e
+name: "@rogueco/factory-audit"
+description: >-
+  Resolve roles for a standalone SDLC code audit or authorized pen-test using the configured
+  lead architect (high/xhigh) and adversarial review council.
+inputs:
+  type: object
+  properties:
+    workItem:
+      type: string
+      pattern: '^[a-z][a-z0-9-]{0,62}$'
+    mode:
+      type: string
+      default: audit
+      enum:
+        - audit
+        - pen-test
+    driver:
+      type: string
+      default: opus
+    sensitive:
+      type: boolean
+      default: true
+    kitBehaviorName:
+      type: string
+      default: factory-kit-delivery
+  required:
+    - workItem
+jobs:
+  - name: resolve-orchestration
+    description: Bind lead architect and adversarial council models/efforts for the audit or pen-test.
+    steps:
+      - name: bind-models
+        task:
+          type: behavior
+          behaviorType: '@rogueco/factory-kit/delivery'
+          behaviorName: '${{ inputs.kitBehaviorName }}'
+          methodName: resolve_orchestration
+          inputs:
+            workItem: '${{ inputs.workItem }}'
+            mode: '${{ inputs.mode }}'
+            driver: '${{ inputs.driver }}'
+            sensitive: '${{ inputs.sensitive }}'
+        dependsOn: []
+        allowFailure: false
