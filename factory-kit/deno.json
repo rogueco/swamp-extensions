@@ -17,7 +17,7 @@
     "coordinate": "deno run --allow-read --allow-write --allow-run=swamp,git,/bin/ps scripts/coordination.ts",
     "test:cleanup": "python3 -B scripts/test_cleanup.py",
     "test:sync": "deno cache --no-config --no-lock skills/setup-factory/usage.ts && python3 -B scripts/test_sync.py",
-    "squeeze": "deno run --allow-read --allow-write --allow-run=swamp,git scripts/squeeze.ts"
+    "squeeze": "deno run --allow-read --allow-write --allow-run=swamp,git,gh scripts/squeeze.ts"
   },
   "fmt": {
     "lineWidth": 100

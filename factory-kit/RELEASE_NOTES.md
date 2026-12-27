@@ -1,3 +1,7 @@
+# 2026.12.27.5
+
+Opt-in Squeeze rollouts can resolve stacked ticket branches from permanent repository profiles. The launcher checks the parent PR and its remote head before reserving a delivery.
+
 # 2026.12.27.4
 
 Enforces outbound review scanning, rechecks approval scope and supports explicit recovery of interrupted local reservations. Includes a guided, unpaid first-run path.

@@ -1,4 +1,5 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run=swamp,git
+import { RolloutSettings } from "../extensions/behaviors/_lib/stacked.ts";
 import { Screenshots } from "../extensions/behaviors/_lib/review_images.ts";
 import { Scope } from "../extensions/behaviors/_lib/reservations.ts";
 import { launchDelivery } from "./coordination.ts";
@@ -60,7 +61,7 @@ export const Profile = z.discriminatedUnion("schemaVersion", [
       workRoot: z.enum(["work", ".workspaces/items"]),
       instructions: text.optional(),
     }).strict().optional(),
-    rollout: z.object({ manifest: z.literal("rollout.yaml") }).strict().optional(),
+    rollout: RolloutSettings.optional(),
     targets: z.array(
       target.extend({
         kind: TargetKind,

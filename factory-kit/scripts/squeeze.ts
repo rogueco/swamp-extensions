@@ -1,3 +1,11 @@
+import { DatabaseSync } from "node:sqlite";
+import {
+  type Binding,
+  bindRollout,
+  parentNumber,
+  verifyParentHead,
+} from "../extensions/behaviors/_lib/stacked.ts";
+import { githubRepository } from "../extensions/behaviors/_lib/delivery_modes.ts";
 import { deliveryName, launchDelivery, locked } from "./coordination.ts";
 import { parse } from "jsr:@std/yaml@1.0.5";
 import { z } from "npm:zod@4.3.6";
@@ -29,7 +37,14 @@ export async function prepare(
   target?: string,
   mode?: string,
 ) {
-  const profile = Profile.parse(raw);
+  const binding = await bindRollout(root, raw, key.toLowerCase());
+  if (binding.selected) {
+    if (target && target !== binding.selected && target !== binding.permanent) {
+      throw Error("Ticket conflicts with the rollout target");
+    }
+    target = binding.selected;
+  }
+  const profile = Profile.parse(binding.raw);
   if (profile.schemaVersion !== 2 || !profile.squeeze) {
     throw Error("Configure Squeeze in the V2 profile");
   }
@@ -40,13 +55,13 @@ export async function prepare(
   if (options.length !== 1) throw Error("Select exactly one bound --target for " + key);
   const selected = options[0];
   const lane = Mode.parse(mode ?? profile.delivery.defaultLane ?? profile.project.defaultLane);
-  const inputs = await deliveryInputs(root, raw, selected.name, {
+  const inputs = await deliveryInputs(root, binding.raw, selected.name, {
     ...Brief.parse(brief),
     issueKey: key,
     workItem: key.toLowerCase(),
     lane,
   });
-  return { profile, selected, inputs };
+  return { profile, selected, inputs, binding };
 }
 
 export function checkBinding(value: unknown, issue: string, workflow: string) {
@@ -95,7 +110,7 @@ const RestartOptions = z.object({
   "--design-sha256": z.string().regex(/^[a-f0-9]{64}$/),
 }).strict();
 
-async function readLocal(bin: "git" | "swamp", args: string[], cwd?: string) {
+async function readLocal(bin: "git" | "swamp" | "gh", args: string[], cwd?: string) {
   const result = await new Deno.Command(bin, {
     args,
     cwd,
@@ -104,7 +119,7 @@ async function readLocal(bin: "git" | "swamp", args: string[], cwd?: string) {
     stdin: "null",
     signal: AbortSignal.timeout(60000),
   }).output();
-  if (!result.success) throw Error("Could not verify restart using " + bin + " " + args[0]);
+  if (!result.success) throw Error("Could not verify using " + bin + " " + args[0]);
   return new TextDecoder().decode(result.stdout).trim();
 }
 
@@ -378,6 +393,38 @@ export async function restartInputs(
   return { restartFrom, restartHead, ownerDecisions, designNoteMarkdown };
 }
 
+async function checkParent(binding: Binding, source: string) {
+  const { parent, plan } = binding;
+  if (!parent || !plan) return;
+  const db = new DatabaseSync(".swamp/sdlc-telemetry.sqlite", { readOnly: true });
+  let row;
+  try {
+    row = db.prepare(
+      "SELECT status,branch,pr_url FROM rollout_nodes WHERE rollout_name=? AND node_id=?",
+    ).get(plan.name, parent.id);
+  } finally {
+    db.close();
+  }
+  const expected = parentNumber(parent, row);
+  const url = await readLocal("git", ["remote", "get-url", "--all", parent.remote], source);
+  if (githubRepository(url) !== parent.repository) throw Error("Unexpected stack repository");
+  const pr = JSON.parse(
+    await readLocal("gh", [
+      "api",
+      "--hostname",
+      "github.com",
+      "repos/" + parent.repository + "/pulls/" + expected.number,
+    ]),
+  );
+  const ref = await readLocal("git", [
+    "ls-remote",
+    "--refs",
+    parent.remote,
+    "refs/heads/" + parent.branch,
+  ], source);
+  return verifyParentHead(parent, expected, pr, ref);
+}
+
 async function main() {
   const [key, file, ...args] = Deno.args;
   let target, mode, run = false, check = false;
@@ -399,7 +446,7 @@ async function main() {
   }
   const root = await Deno.realPath(".");
   const raw = parse(await Deno.readTextFile("factory-kit.yaml"));
-  const { profile, selected, inputs } = await prepare(
+  const { profile, selected, inputs, binding } = await prepare(
     root,
     raw,
     key,
@@ -411,6 +458,9 @@ async function main() {
     ? parseRolloutManifest(await Deno.readTextFile(profile.rollout.manifest))
     : undefined;
   if (plan && !plan.validation.ok) throw Error("Invalid rollout");
+  if (plan && binding.plan && JSON.stringify(plan.manifest) !== JSON.stringify(binding.plan)) {
+    throw Error("Rollout changed during launch");
+  }
   const nodes = plan?.manifest.nodes.filter((n) => n.ticketRef === key) ?? [];
   if (plan && nodes.length) {
     if (nodes.length !== 1 || nodes[0].target !== selected.name) {
@@ -419,7 +469,7 @@ async function main() {
     const spec = plan.manifest.targets[selected.name];
     if (
       !spec || resolve(root, spec.repoPath).toLowerCase() !== inputs.sourcePath.toLowerCase() ||
-      spec.baseBranch !== inputs.sourceBase
+      (binding.parent?.branch ?? spec.baseBranch) !== inputs.sourceBase
     ) throw Error("Rollout checkout or branch differs from profile");
     if (plan.manifest.nodes.some((n) => n.type === "ticket" && !n.ticketRef)) {
       throw Error("Bind the rollout tickets before launch");
@@ -458,6 +508,7 @@ async function main() {
   const issue = await lookup("squeeze-issues-" + hub, "getIssue", "--input", "issue=" + key);
   if (issue.key !== key) throw Error("Unexpected Squeeze issue");
   if (!run) {
+    if (plan) await checkParent(binding, inputs.sourcePath);
     console.log("Squeeze binding and issue verified. No delivery started.");
     return;
   }
@@ -473,6 +524,7 @@ async function main() {
       if (await Deno.realPath(base) !== base) throw Error("Redirected work root");
       if (plan && nodes.length) {
         const { manifest } = plan;
+        const checkedHead = await checkParent(binding, inputs.sourcePath);
         const db = openDb(".swamp/sdlc-telemetry.sqlite");
         try {
           claim(
@@ -486,10 +538,12 @@ async function main() {
             !!inputs.orderingRisk,
             restart ? { ...restart, project: inputs.project } : undefined,
             id,
+            checkedHead ? binding.parent?.branch : undefined,
           );
         } finally {
           db.close();
         }
+        return checkedHead;
       }
       if (restart && !nodes.length) {
         await Deno.writeTextFile(
