@@ -85,7 +85,7 @@ const liveStages = new Map<string, ReturnType<typeof activeStages>>();
 function rolloutDetail(path: string, name: string) {
   const detail = getRolloutDetail(path, name);
   const stages = liveStages.get(path);
-  if (detail && stages) reflectStages(detail.nodes, stages);
+  if (detail && stages && !detail.archivedAt) reflectStages(detail.nodes, stages);
   return detail;
 }
 function rolloutList(path: string) {
@@ -1848,7 +1848,8 @@ async function createDashboard(factory: Factory) {
   <div id="rollout-view" hidden>
     <div class="rollout-toolbar">
       <label style="font-size:12px;color:var(--muted);text-transform:uppercase;">Rollout:</label>
-      <select id="rollout-select"></select>
+      <select id="rollout-select" aria-label="Rollout"></select>
+      <label><input type="checkbox" id="rollout-archived"> Archived plans</label>
       <span id="rollout-locks" style="font-size:12px;color:var(--muted);margin-left:auto;"></span>
     </div>
     <div class="kpis" id="rollout-kpis"></div>
@@ -1873,6 +1874,7 @@ async function createDashboard(factory: Factory) {
 ${renderHelpers}
 document.getElementById("sync-button").addEventListener("click",syncNow);
 document.getElementById("back-to-runs").addEventListener("click",closeDetail);
+document.getElementById("rollout-archived").addEventListener("change",()=>{currentRollout=null;loadRollouts();});
 document.getElementById("rollout-select").addEventListener("change",e=>loadRolloutDetail(e.target.value));
 function costLine(a){
  return fmtUsd(a.reportedUsd)+" reported · "+fmtUsd(a.estimatedUsd)+" estimated · "+a.covered+"/"+a.calls+" priced · "+a.unpriced+" unknown";
@@ -2460,7 +2462,7 @@ async function syncNow() {
 }
 
 let activeTab = "runs";
-let currentRollout = null;
+let currentRollout = null, rolloutRequest=0;
 
 const factoryPicker=document.getElementById("factory-select");
 const factoryPath="${factory.path}";
@@ -2982,13 +2984,19 @@ async function loadPortfolio() {
 }
 
 async function loadRollouts() {
-  const list = await fetch(factoryPath+"api/rollouts").then(r => r.json());
+  const archived=document.getElementById("rollout-archived").checked;
+  const request=++rolloutRequest;
+  const list = await fetch(factoryPath+"api/rollouts"+(archived?"?archived=1":"")).then(r => r.json());
+  if(request!==rolloutRequest)return;
   const sel = document.getElementById("rollout-select");
   if (!list.length) {
-    sel.innerHTML = '<option value="">No rollouts yet</option>';
+    currentRollout=null;
+    window._rolloutDetail=null;
+    document.getElementById("rollout-locks").textContent="";
+    sel.replaceChildren(new Option(archived?"No archived plans":"No current plans",""));
     document.getElementById("rollout-kpis").innerHTML = "";
     document.getElementById("rollout-decisions").innerHTML = "";
-    document.getElementById("rollout-board").innerHTML =
+    document.getElementById("rollout-board").innerHTML = archived ? '<div class="card"><h2>No archived plans</h2><p>Clear Archived plans to return to current rollouts.</p></div>' :
       '<div class="card"><h2>No Rollout Loaded</h2><p style="color:var(--muted);font-size:13px;">Initialize a <code>rollout.yaml</code> manifest into this SQLite DB to see waves, Blackboard locks, and release gates here:</p><pre style="margin-top:10px;background:var(--bg);padding:10px;border-radius:8px;font-size:12px;">deno task orchestrate init --manifest rollout.yaml --db &lt;dbPath&gt;</pre></div>';
     return;
   }
@@ -3001,10 +3009,15 @@ async function loadRollouts() {
 async function loadRolloutDetail(name) {
   if (!name) return;
   currentRollout = name;
+  const request=++rolloutRequest;
   const original = await fetch(factoryPath+"api/rollouts/" + encodeURIComponent(name)).then(r => r.json());
+  if(request!==rolloutRequest)return;
+  if(Boolean(original.archivedAt)!==document.getElementById("rollout-archived").checked)return loadRollouts();
   const d=htmlData(original);
   const lockEntries = Object.entries(d.heldLocks || {});
-  document.getElementById("rollout-locks").innerHTML = lockEntries.length
+  document.getElementById("rollout-locks").innerHTML = d.archivedAt
+    ? "Archived " + new Date(d.archivedAt).toLocaleDateString() + " · Ticket states are historical"
+    : lockEntries.length
     ? "Held locks: " + lockEntries.map(([l, h]) => '<span class="lock-chip">🔒 ' + l + ' (' + h + ')</span>').join(" ")
     : "No domain locks currently held";
 
@@ -3015,10 +3028,10 @@ async function loadRolloutDetail(name) {
     ["Budget ledger" + tip("Recorded cost against the dispatch budget. Estimates never consume this budget."), fmtUsd(d.totalSpentUsd) + " / " + fmtUsd(d.maxBatchUsd)],
     ["API equivalent" + tip(d.accounting?costLine(d.accounting):"All attempts"),fmtUsd(d.accounting?.equivalentUsd)],
     ["Held Locks" + tip("Blackboard domain locks currently held by active/unmerged tickets (e.g. migrations) to prevent parallel merge collisions."), lockEntries.length],
-    ["State", d.paused ? "PAUSED" : "ACTIVE"]
+    ["State", d.archivedAt ? "ARCHIVED" : d.paused ? "PAUSED" : "ACTIVE"]
   ].map(([l, v]) => '<div class="kpi"><label>' + l + '</label><strong>' + v + '</strong></div>').join("");
 
-  const pendingGates = (d.nodes || []).filter(n => n.status === "gate-waiting" || n.status === "awaiting-design");
+  const pendingGates = d.archivedAt ? [] : (d.nodes || []).filter(n => n.status === "gate-waiting" || n.status === "awaiting-design");
   document.getElementById("rollout-decisions").innerHTML = (d.accounting?'<p style="font-size:13px;color:var(--muted)">All ticket attempts · '+costLine(d.accounting)+' · '+d.accounting.supervisorTurns+' linked supervisor turns included. Card amounts show API equivalent.</p>':'')+(pendingGates.length ? (
     '<div class="decision-box"><h3>Awaiting approval (' + pendingGates.length + ')</h3>' +
     pendingGates.map(n =>
@@ -3561,7 +3574,9 @@ load().catch(()=>document.getElementById("load-error").textContent="Run summary 
       });
     }
     if (url.pathname === "/api/rollouts" && req.method === "GET") {
-      return Response.json(rolloutList(dbPath));
+      return Response.json(
+        url.searchParams.get("archived") === "1" ? listRollouts(dbPath, true) : rolloutList(dbPath),
+      );
     }
     const rolloutMatch = url.pathname.match(/^\/api\/rollouts\/([^/]+)(\/(.+))?$/);
     if (rolloutMatch) {
@@ -3570,6 +3585,8 @@ load().catch(()=>document.getElementById("load-error").textContent="Run summary 
       if (!sub && req.method === "GET") {
         const detail = rolloutDetail(dbPath, rName);
         if (!detail) return new Response("Not found", { status: 404 });
+        // A reused ticket may have later costs in a different rollout.
+        if (detail.archivedAt) return Response.json(detail);
         const index = await costProjection();
         const items: string[] = [];
         for (const node of detail.nodes) {

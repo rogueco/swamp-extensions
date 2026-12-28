@@ -1,3 +1,7 @@
+# 2026.12.28.3
+
+Archive retired rollout plans without deleting ticket history. Restore returns a plan to a paused state. The archive command checks outstanding deliveries against Swamp history before it changes a plan.
+
 # 2026.12.28.2
 
 Rollouts now allow four active tickets by default. An explicit `budget.maxActiveLeads` still takes precedence. Existing locks, stack depth and spending limits are unchanged.

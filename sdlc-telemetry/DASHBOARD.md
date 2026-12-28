@@ -24,6 +24,14 @@ loopback origin and X-Dashboard-Sync. Only use trusted controllers. Keep the
 server on loopback and avoid exposing it through a proxy. Examples using
 `deno task` below are for contributors running the source checkout.
 
+## Archived plans
+
+The Rollout view lists current and paused plans by default. Select **Archived
+plans** to see retired plans for the same controller. The board shows the
+recorded ticket states and budget ledger. Archived plans contribute no live
+locks, active leads or pending decisions. Use Factory Kit's `orchestrate archive`
+and `orchestrate restore` commands to manage plans from the controller.
+
 ## Working on It
 
 ```sh

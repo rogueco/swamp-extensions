@@ -55,7 +55,7 @@ const RunTelemetryResource = z.object({
 /** Records factory stage evidence, run summaries and optional consent-based exports. */
 export const model = {
   type: "@rogueco/sdlc-telemetry/collector",
-  version: "2026.12.28.1",
+  version: "2026.12.28.2",
   globalArguments: z.object({
     /** Local SQLite 3 path for queryable analytics and replay. Defaults to .swamp/sdlc-telemetry.sqlite. */
     sqlitePath: z.string().default(".swamp/sdlc-telemetry.sqlite"),

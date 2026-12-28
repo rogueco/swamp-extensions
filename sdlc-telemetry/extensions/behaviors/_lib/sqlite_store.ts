@@ -121,6 +121,15 @@ CREATE TABLE IF NOT EXISTS rollouts (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS rollout_archives (
+  rollout_name TEXT NOT NULL REFERENCES rollouts(name),
+  archived_at TEXT NOT NULL,
+  note TEXT NOT NULL,
+  restored_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_current_archive ON rollout_archives(rollout_name)
+  WHERE restored_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS rollout_nodes (
   rollout_name TEXT NOT NULL REFERENCES rollouts(name) ON DELETE CASCADE,
   node_id TEXT NOT NULL,
@@ -1067,15 +1076,17 @@ export interface RolloutNodeView {
   updatedAt: string;
 }
 
-export function listRollouts(dbPath: string) {
+export function listRollouts(dbPath: string, archived = false) {
   const db = openTelemetryDb(dbPath);
   try {
     const rollouts = db.prepare(`
       SELECT name, description, manifest_path, max_active_leads, max_batch_usd,
-             max_stack_depth, paused, created_at, updated_at
-      FROM rollouts
+             max_stack_depth, paused, created_at, updated_at,h.archived_at
+      FROM rollouts r LEFT JOIN rollout_archives h ON h.rollout_name=r.name AND h.restored_at IS NULL
+      WHERE (h.archived_at IS NOT NULL)=?
       ORDER BY updated_at DESC
-    `).all() as Array<{
+    `).all(+archived) as Array<{
+      archived_at: string | null;
       name: string;
       description: string | null;
       manifest_path: string | null;
@@ -1114,8 +1125,9 @@ export function listRollouts(dbPath: string) {
         paused: r.paused === 1,
         totalNodes: Number(stats.total ?? 0),
         doneNodes: Number(stats.done ?? 0),
-        activeLeads: Number(stats.active_leads ?? 0),
-        waitingDecisions: Number(stats.waiting_decisions ?? 0),
+        archivedAt: r.archived_at,
+        activeLeads: archived ? 0 : Number(stats.active_leads ?? 0),
+        waitingDecisions: archived ? 0 : Number(stats.waiting_decisions ?? 0),
         totalSpentUsd: Math.round(Number(stats.total_spent_usd ?? 0) * 10000) / 10000,
         updatedAt: r.updated_at,
       };
@@ -1130,10 +1142,12 @@ export function getRolloutDetail(dbPath: string, name: string) {
   try {
     const r = db.prepare(`
       SELECT name, description, manifest_path, max_active_leads, max_batch_usd,
-             max_stack_depth, paused, created_at, updated_at
-      FROM rollouts WHERE name = ?
+             max_stack_depth, paused, created_at, updated_at,h.archived_at
+      FROM rollouts r LEFT JOIN rollout_archives h ON h.rollout_name=r.name AND h.restored_at IS NULL
+      WHERE name = ?
     `).get(name) as
       | {
+        archived_at: string | null;
         name: string;
         description: string | null;
         manifest_path: string | null;
@@ -1216,9 +1230,10 @@ export function getRolloutDetail(dbPath: string, name: string) {
       maxBatchUsd: r.max_batch_usd,
       maxStackDepth: r.max_stack_depth,
       paused: r.paused === 1,
-      activeLeads,
+      archivedAt: r.archived_at,
+      activeLeads: r.archived_at ? 0 : activeLeads,
       totalSpentUsd: Math.round(totalSpentUsd * 10000) / 10000,
-      heldLocks,
+      heldLocks: r.archived_at ? {} : heldLocks,
       waves,
       nodes,
       updatedAt: r.updated_at,
@@ -1247,7 +1262,8 @@ export function reconcileAttempt(
   // Compare and bind in one statement. A restart replaces its reservation atomically.
   return db.prepare(`WITH candidates AS (
   SELECT n.rowid id FROM rollout_nodes n LEFT JOIN rollout_attempts a USING(rollout_name,node_id)
-  WHERE workflow_run_id=? OR (workflow_run_id IS NULL AND a.reservation_id=?)
+  WHERE (workflow_run_id=? OR (workflow_run_id IS NULL AND a.reservation_id=?))
+    AND NOT EXISTS (SELECT 1 FROM rollout_archives h WHERE h.rollout_name=n.rollout_name AND h.restored_at IS NULL)
   ) UPDATE rollout_nodes SET status=?,workflow_run_id=?,updated_at=?,
   cost_usd=max(cost_usd,(SELECT round(coalesce(sum(known_cost_usd),0),4) FROM runs
   WHERE project=(SELECT project FROM runs WHERE run_id=?) AND work_item=?))

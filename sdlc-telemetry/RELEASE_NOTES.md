@@ -1,3 +1,7 @@
+# 2026.12.28.2
+
+Show archived rollout plans separately. Keep historical ticket states and recorded costs without counting retired decisions or applying live ticket updates to them.
+
 # 2026.12.28.1
 
 New rollout tables default to four active tickets to match Factory Kit. Existing rollout settings are preserved.
