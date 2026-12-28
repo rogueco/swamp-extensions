@@ -1,3 +1,7 @@
+# 2026.12.28.2
+
+Rollouts now allow four active tickets by default. An explicit `budget.maxActiveLeads` still takes precedence. Existing locks, stack depth and spending limits are unchanged.
+
 # 2026.12.28.1
 
 Runs on Windows controllers with Git for Windows and Python 3.10 or later. Checks,

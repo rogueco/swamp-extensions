@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   computeDispatchPlan,
   computeWaves,
+  DEFAULT_MAX_ACTIVE_LEADS,
   type NodeRuntimeState,
   type NodeStatus,
   NodeStatusSchema,
@@ -18,7 +19,7 @@ CREATE TABLE IF NOT EXISTS rollouts (
   name TEXT PRIMARY KEY,
   description TEXT,
   manifest_path TEXT,
-  max_active_leads INTEGER NOT NULL DEFAULT 2,
+  max_active_leads INTEGER NOT NULL DEFAULT ${DEFAULT_MAX_ACTIVE_LEADS},
   max_batch_usd REAL NOT NULL DEFAULT 150,
   max_stack_depth INTEGER NOT NULL DEFAULT 2,
   paused INTEGER NOT NULL DEFAULT 0,

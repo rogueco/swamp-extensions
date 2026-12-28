@@ -441,6 +441,12 @@ history. A reporting retry requires no rebuild, approval signal or resumption.
 
 Rollout coordination is optional. Single tickets need no manifest or rollout
 database. Add `rollout: {manifest: rollout.yaml}` to bind the Squeeze launcher.
+Each rollout allows four active tickets by default. Running tickets and tickets
+waiting for design approval both count. Set `budget.maxActiveLeads` in the
+manifest to change the limit. Dependencies, locks and the batch budget can
+reduce the number eligible to start. Standalone launches use the controller's
+reservation checks independently of this rollout limit.
+
 Use distinct ticketRef values, target names matching the profile, dependencies,
 locks, a budget and any owner gates. Set `requireTicketRefs: true` in
 the rollout manifest to keep an unbound starter plan dormant. Tick lists

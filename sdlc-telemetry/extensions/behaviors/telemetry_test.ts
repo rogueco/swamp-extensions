@@ -409,6 +409,11 @@ Deno.test("relative SQLite belongs to the controller and lifetime metrics includ
       db.exec(
         "INSERT INTO rollouts(name,manifest_json,created_at,updated_at) VALUES('test','{}','','')",
       );
+      assertEquals(
+        db.prepare("SELECT max_active_leads FROM rollouts WHERE name='test'").get()
+          ?.max_active_leads,
+        4,
+      );
       for (const state of ["blocked", "queued", "merged", "failed", "running"]) {
         db.prepare(
           "INSERT INTO rollout_nodes(rollout_name,node_id,title,node_type,status,workflow_run_id,work_item,updated_at) VALUES('test',?,'test','ticket',?,?,?,'')",

@@ -48,17 +48,19 @@ export const RolloutTargetSchema = z.object({
 });
 export type RolloutTarget = z.infer<typeof RolloutTargetSchema>;
 
+export const DEFAULT_MAX_ACTIVE_LEADS = 4;
+
 export const RolloutManifestSchema = z.object({
   requireTicketRefs: z.boolean().optional(),
   name: z.string().min(1),
   description: z.string().optional(),
   budget: z
     .object({
-      maxActiveLeads: z.number().int().min(1).default(2),
+      maxActiveLeads: z.number().int().min(1).default(DEFAULT_MAX_ACTIVE_LEADS),
       maxBatchUsd: z.number().positive().default(150),
       maxStackDepth: z.number().int().min(1).default(2),
     })
-    .default({ maxActiveLeads: 2, maxBatchUsd: 150, maxStackDepth: 2 }),
+    .prefault({}),
   defaults: z
     .object({
       driver: z.enum(["opus", "fable", "sol", "astra", "neon"]).default("opus"),
