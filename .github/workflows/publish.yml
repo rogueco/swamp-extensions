@@ -1,6 +1,13 @@
 name: Publish Extension
 
+# After CI passes on main, every extension whose manifest version is not in the
+# registry yet is published to rc. Stable releases are started by hand, which
+# promotes the version already on rc. The publish environment asks for approval.
 on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       extension:
@@ -28,26 +35,72 @@ permissions:
 
 env:
   DENO_VERSION: "2.9.8"
+  # The commit CI tested. On workflow_run, github.sha is the newest commit on main instead.
+  RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  CHANNEL: ${{ inputs.channel || 'rc' }}
 
 jobs:
-  validate:
-    name: Check release and optionally upload
-    if: github.ref == 'refs/heads/main'
-    environment: ${{ inputs.dry_run && 'validation' || 'publish' }}
+  plan:
+    name: Find versions to publish
+    # Pull requests, including forks with a branch called main, never get past this.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    environment: validation
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 10
+    outputs:
+      extensions: ${{ steps.plan.outputs.extensions }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          ref: ${{ env.RELEASE_SHA }}
+      - name: Install swamp
+        if: github.event_name == 'workflow_run'
+        uses: swamp-club/setup-swamp@17127b7554de0c07aa413ace39fcf6c104ffc3f7 # v0.1.1
+      - name: Compare manifests with the registry
+        id: plan
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_VALIDATION_API_KEY }}
+          EXT: ${{ inputs.extension }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            extensions=$(jq -cn --arg ext "$EXT" '[$ext]')
+          else
+            extensions=$(python3 -I .github/release-plan.py)
+          fi
+          echo "extensions=$extensions" >> "$GITHUB_OUTPUT"
+          echo "To publish on $CHANNEL: $extensions" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Release ${{ matrix.extension }}
+    needs: [plan]
+    if: needs.plan.outputs.extensions != '[]'
+    environment: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'validation' || 'publish' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        extension: ${{ fromJson(needs.plan.outputs.extensions) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ env.RELEASE_SHA }}
       - name: Require successful main CI on this exact commit before upload
-        if: inputs.dry_run == false
+        if: github.event_name == 'workflow_run' || inputs.dry_run == false
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&per_page=1" |
-            jq -e --arg sha "$GITHUB_SHA" '.workflow_runs[0] | .head_sha == $sha and .conclusion == "success"' >/dev/null
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$RELEASE_SHA&per_page=1" |
+            jq -e --arg sha "$RELEASE_SHA" '.workflow_runs[0] | .head_sha == $sha and .conclusion == "success"' >/dev/null
       - name: Check the Git snapshot for private files and credentials
         run: |
           python3 -I factory-kit/skills/setup-factory/betterleaks.py --install
@@ -56,7 +109,7 @@ jobs:
       - name: Validate extension path
         id: ext
         env:
-          EXT: ${{ inputs.extension }}
+          EXT: ${{ matrix.extension }}
         run: |
           [[ "$EXT" =~ ^[a-z0-9][a-z0-9-]*$ && ! -L "$EXT" ]] || exit 1
           case "$EXT" in
@@ -114,16 +167,27 @@ jobs:
           swamp extension fmt manifest.yaml --check
           swamp extension quality manifest.yaml
 
-
-      - name: Push extension
-        if: inputs.dry_run == false && github.ref == 'refs/heads/main'
+      - name: Push or promote extension
+        if: github.event_name == 'workflow_run' || inputs.dry_run == false
         working-directory: ${{ steps.staged.outputs.directory || steps.ext.outputs.dir }}
         env:
           SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
-          CHANNEL: ${{ inputs.channel }}
+          EXT: ${{ steps.ext.outputs.dir }}
         run: |
-          set -- manifest.yaml
-          if [ "$CHANNEL" != "stable" ]; then
-            set -- "$@" --channel "$CHANNEL"
-          fi
-          swamp extension push "$@" --yes
+          # Ask again: another run may have published this version while this one waited for approval.
+          action=$(python3 -I "$GITHUB_WORKSPACE/.github/release-plan.py" "$GITHUB_WORKSPACE/$EXT" "$CHANNEL")
+          case "$GITHUB_EVENT_NAME:$action" in
+            *:push)
+              swamp extension push manifest.yaml --channel "$CHANNEL" --yes
+              ;;
+            workflow_dispatch:promote)
+              swamp extension promote manifest.yaml --channel "$CHANNEL"
+              ;;
+            workflow_run:*)
+              echo "::notice::$EXT was already published, nothing to do"
+              ;;
+            *)
+              echo "::error::$EXT has no new version for $CHANNEL. Bump the version in its manifest.yaml."
+              exit 1
+              ;;
+          esac
