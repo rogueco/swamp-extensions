@@ -226,23 +226,35 @@ export const ExceptionRecord = z.object({
 
 /** Changed files that can alter what a trusted check runs, so they need a controller approval. */
 export function runnerInputs(files: string[], commands: string[], onWindows = windows) {
-  // Windows ignores case and accepts either slash, so a command can name one script many ways.
-  const flags = onWindows ? "i" : "";
-  const fold = (s: string) => onWindows ? s.toLowerCase().replaceAll("\\", "/") : s;
-  const exact = [
-    /(^|\/)(?:Makefile|[Jj]ustfile|package\.json|deno\.jsonc?|gradlew(?:\.bat)?|\.github\/workflows\/.+)$/,
-    /^(?:scripts|tools)\//,
-  ].map((r) => new RegExp(r, flags));
   const configs =
     /(?:^|\/)(?:(?:vitest|vite|jest|eslint)\.(?:config|workspace|setup)(?:\.[\w-]+)*|(?:tsconfig|jsconfig)(?:\.[\w-]+)*\.json|pyproject\.toml|pytest\.ini|\.pytest\.ini|conftest\.py|tox\.ini|setup\.cfg|\.eslintrc(?:\.\w+)?|\.eslintignore|\.betterleaks(?:\.toml|ignore))$/i;
-  const script = new RegExp(
-    onWindows ? /\.(?:sh|py|bash|ps1|psm1|bat|cmd|js|ts|rb)$/ : /\.(?:sh|py|bash|ps1|js|ts|rb)$/,
-    flags,
+  const runner =
+    /(^|\/)(?:Makefile|[Jj]ustfile|package\.json|deno\.jsonc?|gradlew|\.github\/workflows\/.+)$/;
+  const folder = /^(?:scripts|tools)\//;
+  const script = /\.(?:sh|py|bash|ps1|js|ts|rb)$/;
+  if (!onWindows) {
+    return files.filter((p) =>
+      configs.test(p) || runner.test(p) || folder.test(p) ||
+      (script.test(p) && commands.some((c) => c.includes(p)))
+    );
+  }
+  // Windows ignores case, accepts either slash and lets cmd and PowerShell omit an extension.
+  const fold = (s: string) => s.toLowerCase().replace(/[\\/]+(?:\.[\\/]+)*/g, "/");
+  const native = /\.(?:ps1|psm1|bat|cmd)$/;
+  const texts = commands.map(fold);
+  // cmd and PowerShell find ci/verify.cmd from "verify", also after changing folder.
+  const words = new Set(
+    texts.filter((c) => /\b(?:cmd|pwsh|powershell)\b/.test(c)).flatMap((c) => c.split(/[^\w.-]+/)),
   );
-  return files.filter((p) =>
-    configs.test(p) || exact.some((r) => r.test(p)) ||
-    (script.test(p) && commands.some((c) => fold(c).includes(fold(p))))
-  );
+  return files.filter((original) => {
+    const p = fold(original);
+    const base = p.slice(p.lastIndexOf("/") + 1);
+    return configs.test(p) || runner.test(p) || folder.test(p) ||
+      /(^|\/)(?:makefile|gradlew\.bat)$/.test(p) ||
+      (script.test(p) && texts.some((c) => c.includes(p))) ||
+      (native.test(p) &&
+        (texts.some((c) => c.includes(base)) || words.has(base.replace(native, ""))));
+  });
 }
 
 export async function runGates(

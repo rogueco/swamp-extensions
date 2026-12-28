@@ -1067,7 +1067,7 @@ export const model = {
         const formalBudgetId = crypto.randomUUID();
         const base = args.kitBehaviorName ?? "factory-kit-delivery";
         const skills = args.kitSkillsDir ?? "skills";
-        const quote = (path: string) => /\s/.test(path) ? '"' + path + '"' : path;
+        const quote = (path: string) => /[^\w:/.~-]/.test(path) ? '"' + path + '"' : path;
         const formalBudgetCommand = quote(await python()) + " " +
           quote(skills + "/formal-model/budget.py") + " " + formalBudgetId + " " +
           (args.formalBudgetSeconds ?? 1800);

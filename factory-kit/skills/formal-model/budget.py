@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -58,17 +59,20 @@ def in_checkout(path):
             pass  # Another drive.
     return False
 
+def trusted_path():
+    # The working directory holds the change under test. Never take a tool from it.
+    folders = [f.strip('"') for f in os.environ.get("PATH", "").split(os.pathsep)]
+    return os.pathsep.join(f for f in folders if os.path.isabs(f) and not in_checkout(f))
+
 def locate(name):
     if os.path.isabs(name):
         # cmd.exe would interpret prompt text passed to a .cmd or .bat launcher.
         if name.lower().endswith(".exe"):
             return name
     elif os.path.basename(name) == name:
-        for folder in os.environ.get("PATH", "").split(os.pathsep):
-            folder = folder.strip('"')
+        for folder in trusted_path().split(os.pathsep):
             path = os.path.join(folder, name if name.lower().endswith(".exe") else name + ".exe")
-            # The working directory holds the change under test. Never take a tool from it.
-            if os.path.isabs(folder) and os.path.isfile(path) and not in_checkout(path):
+            if os.path.isfile(path) and not in_checkout(path):
                 return path
     raise OSError("Cannot find a native .exe for " + name + " on PATH outside the checkout.")
 """
@@ -99,7 +103,9 @@ def launch(command, env):
     elif command[0] in {"sh", "bash"}:
         # Git's own shell. The bash.exe in System32 starts WSL instead.
         git = Path(subprocess.check_output(["git", "--exec-path"], encoding="utf-8").strip())
-        command = [str(git.parents[2] / "bin" / (command[0] + ".exe")), *command[1:]]
+        # It also reads \\ in an argument as \, except before a quote.
+        command = [str(git.parents[2] / "bin" / (command[0] + ".exe")),
+                   *(re.sub(r'\\+(?![\\"]|$)', lambda run: run[0] * 2, arg) for arg in command[1:])]
     # The child joins its own job before it starts the check. Killing it ends the whole tree.
     # Input stays with this process, where closing it means stop.
     runner = WINDOWS_HELPERS + """
@@ -161,6 +167,7 @@ def run():
         helpers = {}
         exec(WINDOWS_HELPERS, helpers)
         job = helpers["join_job"]()  # noqa: F841 - closing the handle ends the job
+        os.environ["PATH"] = helpers["trusted_path"]()
     git = subprocess.check_output(["git", "rev-parse", "--absolute-git-dir"], encoding="utf-8").strip()
     controller = Path(__file__).resolve().parents[2]
     if controller.name in {".agents", ".claude", ".kiro", ".cursor"}:

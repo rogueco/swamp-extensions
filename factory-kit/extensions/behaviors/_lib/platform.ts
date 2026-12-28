@@ -26,7 +26,8 @@ export async function findPython(names = ["python3", "python", "py"]) {
         signal: AbortSignal.timeout(20_000),
       }).output();
       const path = new TextDecoder().decode(out.stdout).trim();
-      if (out.success && absolute(path) && (await Deno.stat(path)).isFile) return slashes(path);
+      // Do not stat the path. Windows refuses that for a working Microsoft Store Python.
+      if (out.success && absolute(path)) return slashes(path);
     } catch (e) {
       if (
         !(e instanceof Deno.errors.NotFound || e instanceof Deno.errors.PermissionDenied ||

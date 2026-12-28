@@ -5,7 +5,7 @@ reviews, secret scans and formal budgets use the same rules as on macOS and Linu
 Stopping a command on Windows ends everything it started at once, without time to
 clean up. See [Windows controllers](docs/first-ticket.md#windows-controllers) for
 setup and limits. The optional `factory` command and Factory Improvement still need
-macOS or Linux.
+macOS or Linux. Let running deliveries finish before upgrading.
 
 # 2026.12.27.4
 

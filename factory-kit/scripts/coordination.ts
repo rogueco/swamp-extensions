@@ -68,7 +68,7 @@ const git = (cwd: string, ...args: string[]) =>
   output("git", ["--no-optional-locks", ...args], cwd);
 /** Reads `ps -axo pid=` or `tasklist /FO CSV /NH`. */
 export function processIds(table: string, csv = windows) {
-  const row = csv ? /^"[^"]*","(\d+)","[^"]*","\d+","[^"]*"$/ : /^\s*(\d+)\s*$/;
+  const row = csv ? /^"[^"]*","(\d{1,10})","[^"]*","\d+","[^"]*"$/ : /^\s*(\d{1,10})\s*$/;
   const ids = table.split(/\r?\n/).filter(Boolean).map((line) => row.exec(line)?.[1]);
   // A missing or partial table must not make a running delivery look abandoned.
   if (!ids.length || !ids.every(Boolean)) throw Error("Cannot read the process list");

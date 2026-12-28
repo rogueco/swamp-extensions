@@ -13,6 +13,7 @@ import {
   realPath,
   resolve,
   shellCommand,
+  slashes,
   windows,
 } from "./_lib/platform.ts";
 import { runnerInputs } from "./_lib/gate_runner.ts";
@@ -93,10 +94,15 @@ Deno.test("a check reaches the shell with its exact text", () =>
       text(out.stderr),
     );
     // A nested script finds the same interpreter.
-    await Deno.writeTextFile(dir + "/nested.sh", "#!/bin/sh\npython3 -c 'print(42)'\n");
+    await Deno.writeTextFile(
+      dir + "/nested.sh",
+      "#!/bin/sh\npython3 -c 'import sys; print(sys.executable)'\n",
+    );
     const [nested, ...rest] = await shellCommand("sh nested.sh && bash nested.sh");
     const inner = await runCommand(nested, rest, dir);
-    assertEquals(text(inner.stdout).trim().split(/\s+/), ["42", "42"], text(inner.stderr));
+    const used = text(inner.stdout).trim().split(/\r?\n/).map(slashes);
+    assertEquals([used.length, used[0]], [2, used[1]], text(inner.stderr));
+    if (windows) assertEquals(used[0], await python());
   }));
 
 Deno.test("a formal check that finishes reports its own status", () =>
@@ -191,18 +197,29 @@ Deno.test("an absolute Windows path names its drive or share", () => {
 });
 
 Deno.test("Windows approval covers a runner script however the command spells it", () => {
-  const files = [
-    "Scripts/Check.sh",
-    "ci/Run.PS1",
-    "ci/verify.cmd",
-    "app/gradlew.bat",
-    "Makefile",
-    "src/app.ts",
-  ];
-  const commands = ["bash scripts/check.sh", "pwsh CI\\run.ps1", "ci/Verify.cmd"];
-  assertEquals(runnerInputs(files, commands, true), files.slice(0, 5));
-  assertEquals(runnerInputs(files, commands, false), ["app/gradlew.bat", "Makefile"]);
-  assertEquals(runnerInputs(["ci/run.sh", "scripts/a"], ["sh ci/run.sh"], false).length, 2);
+  const flagged = (file: string, command: string, onWindows = true) =>
+    runnerInputs([file, "src/app.ts"], [command], onWindows).length === 1;
+  for (
+    const [file, command] of [
+      ["Scripts/Check.sh", "true"],
+      ["app/gradlew.bat", "true"],
+      ["Ci/Check.sh", "bash ci/check.sh"],
+      ["ci/run.ps1", String.raw`pwsh ci\\run.ps1`],
+      ["ci/run.ps1", String.raw`pwsh -File "CI\Run.ps1"`],
+      ["ci/run.ps1", "pwsh -c ./ci/run"],
+      ["ci/verify.cmd", "ci/Verify.cmd"],
+      ["ci/verify.cmd", String.raw`cmd //c 'ci\verify'`],
+      ["build.bat", String.raw`cmd //c '.\build' test`],
+      ["ci/verify.cmd", "ci/./Verify.cmd"],
+      ["ci/verify.cmd", "cd ci && ./verify.cmd"],
+    ]
+  ) {
+    assert(flagged(file, command), file + " in " + command);
+    assertEquals(flagged(file, command, false), false, "POSIX: " + file + " in " + command);
+  }
+  // A build tool's verb is not a script name.
+  assertEquals(flagged("build.cmd", "dotnet build"), false);
+  assert(flagged("ci/run.sh", "sh ci/run.sh", false) && flagged("tools/a", "true", false));
 });
 
 Deno.test("Windows keeps a repository's registered checks when the folder case differs", () =>
@@ -212,13 +229,12 @@ Deno.test("Windows keeps a repository's registered checks when the folder case d
       JSON.stringify({ targets: [{ repositories: ["orders-api"], ci: "go-race" }] }),
     );
     assertEquals((await targetFor(dir, "/repos/Orders-API", true))?.ci, "go-race");
+    assertEquals((await targetFor(dir, "/repos/Orders-API.GIT", true))?.ci, "go-race");
     assertEquals(await targetFor(dir, "/repos/Orders-API", false), undefined);
   }));
 
 Deno.test("interpreter discovery moves past a candidate that cannot run", async () => {
-  assert(
-    (await Deno.stat(await findPython(["no-such-python", "git", "python3", "python"]))).isFile,
-  );
+  assert(absolute(await findPython(["no-such-python", "git", "python3", "python"])) || !windows);
   await assertRejects(() => findPython(["no-such-python", "git"]), Error, "Install Python 3.10");
 });
 
@@ -257,11 +273,32 @@ Deno.test({
         "--",
         "bash",
         "-c",
-        "git --version; uname -s | grep -q MINGW",
+        String
+          .raw`test 'a\\b' = "$(printf 'a\134\134b')" && uname -s | grep -q MINGW && git --version`,
       ], { budgeted: true, env: { FACTORY_BUDGET_SCOPE: "worktree" } });
       // A PATH folder inside the checkout is no more trustworthy than the checkout.
       const out = await runCommand("git", ["--version"], dir, { env: { PATH: dir } });
       assertEquals(out.code, 127);
+      const env = { PATH: dir + ";" + Deno.env.get("PATH"), FACTORY_BUDGET_SCOPE: "worktree" };
+      await version("git", ["--version"], { env });
+      await version("python3", ["-I", "-c", nested], { env });
+      await version(sh, args, { env });
+    }),
+});
+
+Deno.test({
+  name: "Windows runs a batch file that a check names with its folder",
+  ignore: !windows,
+  fn: () =>
+    scratch(async (dir) => {
+      await Deno.writeTextFile(dir + "/build.cmd", "@echo built %1\r\n@exit /b 3\r\n");
+      const run = async (command: string) => {
+        const [sh, ...args] = await shellCommand(command);
+        const out = await runCommand(sh, args, dir);
+        return [out.code, text(out.stdout).trim()];
+      };
+      assertEquals(await run(String.raw`cmd //c '.\build.cmd' app`), [3, "built app"]);
+      assertEquals((await run("cmd //c build.cmd app"))[1], "");
     }),
 });
 
@@ -292,12 +329,22 @@ Deno.test({
   },
 });
 
+const aliases = windows ? Deno.env.get("LOCALAPPDATA") + "/Microsoft/WindowsApps" : "";
+function hasAlias() {
+  try {
+    return Boolean(aliases && Deno.lstatSync(aliases + "/python3.exe"));
+  } catch {
+    return false;
+  }
+}
+
 Deno.test({
-  name: "Windows readiness treats a Store placeholder as missing",
-  ignore: !windows,
+  name: "Windows readiness survives a Store alias, which cannot be opened",
+  ignore: !hasAlias(),
   fn: async () => {
-    const aliases = Deno.env.get("LOCALAPPDATA") + "\\Microsoft\\WindowsApps";
-    assertEquals(await installed("python", aliases, "."), false);
+    await assertRejects(() => Deno.stat(aliases + "/python3.exe"));
+    assertEquals(await installed("no-such-tool", aliases, "."), false);
+    assertEquals(await installed("python3.exe", aliases, "."), false);
     assertEquals(await installed("git", Deno.env.get("PATH")!, "."), true);
   },
 });

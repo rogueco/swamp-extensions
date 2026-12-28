@@ -108,7 +108,8 @@ export async function targetFor(
     if (e instanceof Deno.errors.NotFound) return;
     throw e;
   }
-  const repo = slashes(source).replace(/\/+$/, "").split("/").pop()!.replace(/\.git$/, "");
+  const repo = slashes(source).replace(/\/+$/, "").split("/").pop()!
+    .replace(onWindows ? /\.git$/i : /\.git$/, "");
   // Windows opens Orders-API and orders-api alike, so either must keep its checks.
   const same = (name: string) =>
     onWindows ? name.toLowerCase() === repo.toLowerCase() : name === repo;

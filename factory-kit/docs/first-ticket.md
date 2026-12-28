@@ -25,7 +25,8 @@ needs no extra setup.
 Install Git for Windows, Python 3.10 or later and the native `.exe` release of each
 agent CLI you use. The kit finds Git's `sh.exe` and the real Python itself. It ignores
 the Microsoft Store placeholder for `python3`. It never starts `.cmd` or `.bat`
-launchers, or programs found in the checkout.
+launchers, or programs found in the checkout. Keep folders inside a checkout off your
+`PATH`.
 
 In PowerShell, use `python` for `python3` in this guide. Where a command allows
 `python3`, allow `python3,python,py`. Quote every option that contains a comma. If only `py` works on your
@@ -43,6 +44,8 @@ deno run --allow-read "--allow-run=python3,python,py" "$kit/scripts/setup.ts" ..
 - Checks run in Git's `sh`. Write paths with `/` and MSBuild switches as `-t:Build`,
   because `sh` rewrites arguments that start with `/`. Call `python3` directly in a
   check. Behind another program, such as `env` or `timeout`, name `python` instead.
+- Name a batch file with its folder, as in `cmd //c '.\build.cmd'`. A bare `build.cmd`
+  is not found, because checks never search the checkout for programs.
 - A timeout or cancellation ends the whole command at once. Checks get no time to
   clean up, so have them recover from an earlier interrupted run.
 - Private file modes do not exist on Windows. Keep the controller in a folder that

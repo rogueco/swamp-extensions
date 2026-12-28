@@ -60,7 +60,8 @@ including repairs, renames and deletions. Apply this rule even on tickets withou
    Use the supplied `… formal-model/budget.py UUID SECONDS -- COMMAND`
    prefix for every exploratory TLC command in this worktree. Give helpers the same
    prefix. Run one foreground check at a time, preserving existing shorter limits.
-   On Windows start a script through its shell, as in `-- bash scripts/check.sh`.
+   On Windows start a script through its shell, as in `-- bash scripts/check.sh`. In
+   PowerShell put `&` before a quoted program.
    Create TLC state under the inherited temporary directory using `mktemp -d "$TMPDIR/tlc.XXXXXX"`
    or Python's `TemporaryDirectory`. Set `-metadir` there. Record the verdict
    and any counterexample outside scratch before the command exits.

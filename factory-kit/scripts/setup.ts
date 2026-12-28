@@ -3,6 +3,7 @@ import { basename, join, relative } from "node:path";
 import { deliveryInputs, Profile, requiredProviders, requiresFormalCheck } from "./factory.ts";
 import { checkedHelper, skillsDir } from "../extensions/behaviors/_lib/kit_paths.ts";
 import {
+  findPython,
   python,
   realPath,
   shell,
@@ -269,6 +270,8 @@ export async function installed(tool: string, path: string, sourcePath: string) 
     // These come from the real Python and Git for Windows, not from PATH.
     return await (tool === "python3" ? python() : shell()).then(() => true, () => false);
   }
+  // The Store puts both a placeholder and its real Python on PATH. Only running it tells them apart.
+  if (windows && tool === "python") return await findPython([tool]).then(() => true, () => false);
   const folders = path.split(windows ? ";" : ":").filter(Boolean);
   // Checks run in sh, which also starts npm's own script. The kit starts these ones itself.
   const direct = ["git", "gh", "swamp", "agy", "claude", "codex"].includes(tool);

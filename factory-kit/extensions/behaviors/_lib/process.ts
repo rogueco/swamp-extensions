@@ -84,23 +84,27 @@ def in_checkout(path):
             pass  # Another drive.
     return False
 
+def trusted_path():
+    # The working directory holds the change under test. Never take a tool from it.
+    folders = [f.strip('"') for f in os.environ.get("PATH", "").split(os.pathsep)]
+    return os.pathsep.join(f for f in folders if os.path.isabs(f) and not in_checkout(f))
+
 def locate(name):
     if os.path.isabs(name):
         # cmd.exe would interpret prompt text passed to a .cmd or .bat launcher.
         if name.lower().endswith(".exe"):
             return name
     elif os.path.basename(name) == name:
-        for folder in os.environ.get("PATH", "").split(os.pathsep):
-            folder = folder.strip('"')
+        for folder in trusted_path().split(os.pathsep):
             path = os.path.join(folder, name if name.lower().endswith(".exe") else name + ".exe")
-            # The working directory holds the change under test. Never take a tool from it.
-            if os.path.isabs(folder) and os.path.isfile(path) and not in_checkout(path):
+            if os.path.isfile(path) and not in_checkout(path):
                 return path
     raise OSError("Cannot find a native .exe for " + name + " on PATH outside the checkout.")
 `;
 
 export const windowsSupervisor = windowsHelpers + String.raw`
 job = join_job()
+os.environ["PATH"] = trusted_path()
 try:
     p = subprocess.Popen([locate(sys.argv[2]), *sys.argv[3:]],
                          stdin=sys.stdin, stdout=sys.stdout, stderr=sys.stderr)
