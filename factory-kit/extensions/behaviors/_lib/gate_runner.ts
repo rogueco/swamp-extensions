@@ -1,3 +1,4 @@
+import { absolute, realPath, shellCommand } from "./platform.ts";
 import { scanCommits, type ScanContext } from "./secret_scan.ts";
 import { destructiveChange } from "./content_safety.ts";
 import { skillsDir } from "./kit_paths.ts";
@@ -67,12 +68,12 @@ export const RunGatesInput = z.object({
   securityEnabled: z.boolean().default(true),
   engineeringEnabled: z.boolean().default(true),
   availableProviders: z.array(z.string()).optional(),
-  kitSkillsDir: z.string().startsWith("/").optional(),
+  kitSkillsDir: z.string().refine(absolute, "Use an absolute path").optional(),
   sourcePath: z.string().optional(),
   formalPlan: z.string().default("[]"),
   formalBudgetSeconds: z.number().int().min(1).max(86400).default(1800),
   formalBudgetId: z.uuid().optional(),
-  formalBudgetScript: z.string().startsWith("/").optional(),
+  formalBudgetScript: z.string().refine(absolute, "Use an absolute path").optional(),
   testMatrix: z.string().default(""),
   gates: z.array(GateCommand).default([]),
   verifyCommand: z.string().default(""),
@@ -205,14 +206,14 @@ function canRetryExit(code: number | null) {
 
 export async function evidenceStore(cwd: string, controller?: string) {
   if (!controller) return;
-  const root = await Deno.realPath(controller);
-  const candidate = await Deno.realPath(cwd);
+  const root = await realPath(controller);
+  const candidate = await realPath(cwd);
   if (root === candidate || root.startsWith(candidate + "/")) {
     throw Error("Verification requires an independent controller");
   }
   const dir = root + "/.swamp/factory-evidence";
   await Deno.mkdir(dir, { recursive: true, mode: 0o700 });
-  if (await Deno.realPath(dir) !== dir) throw Error("Refusing redirected evidence storage");
+  if (await realPath(dir) !== dir) throw Error("Refusing redirected evidence storage");
   return dir;
 }
 
@@ -257,9 +258,9 @@ export async function runGates(
   await scanCommits(cwd, base, commitSha, ctx, input.workItem, phase);
   const store = await evidenceStore(cwd, ctx.repoDir);
   if (store && ctx.repoDir) {
-    const root = await Deno.realPath(ctx.repoDir);
+    const root = await realPath(ctx.repoDir);
     const trusted = await skillsDir(root);
-    if (input.kitSkillsDir && await Deno.realPath(input.kitSkillsDir) !== trusted) {
+    if (input.kitSkillsDir && await realPath(input.kitSkillsDir) !== trusted) {
       throw Error("Untrusted verification skills");
     }
     const script = trusted + "/formal-model/budget.py";
@@ -269,7 +270,7 @@ export async function runGates(
     input.formalBudgetScript = script;
     input.kitSkillsDir = trusted;
   }
-  const policy = ctx.repoDir ? (await Deno.realPath(ctx.repoDir)) + "/skills" : input.kitSkillsDir;
+  const policy = ctx.repoDir ? (await realPath(ctx.repoDir)) + "/skills" : input.kitSkillsDir;
   const target = await targetFor(policy, input.sourcePath);
   alignCI(gates, target?.ci, target?.extraGates);
   const matrix = expandMatrix(gates, target, input.testMatrix);
@@ -479,19 +480,19 @@ export async function runGates(
   }
   async function execute(command: string, formal = false, timeoutSeconds = 1800) {
     const started = Date.now();
+    const [sh, ...shArgs] = await shellCommand(command);
     const out = await runCommand(
-      formal ? "python3" : "sh",
+      formal ? "python3" : sh,
       formal
         ? [
           input.formalBudgetScript ?? Deno.cwd() + "/skills/formal-model/budget.py",
           budgetId,
           String(input.formalBudgetSeconds),
           "--",
-          "sh",
-          "-c",
-          command,
+          sh,
+          ...shArgs,
         ]
-        : ["-c", command],
+        : shArgs,
       cwd,
       {
         signal: ctx.signal,

@@ -1,3 +1,12 @@
+# 2026.12.28.1
+
+Runs on Windows controllers with Git for Windows and Python 3.10 or later. Checks,
+reviews, secret scans and formal budgets use the same rules as on macOS and Linux.
+Stopping a command on Windows ends everything it started at once, without time to
+clean up. See [Windows controllers](docs/first-ticket.md#windows-controllers) for
+setup and limits. The optional `factory` command and the improvement schedule still
+need macOS or Linux.
+
 # 2026.12.27.4
 
 Enforces outbound review scanning, rechecks approval scope and supports explicit recovery of interrupted local reservations. Includes a guided, unpaid first-run path.

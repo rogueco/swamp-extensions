@@ -1,3 +1,5 @@
+import { python, shell, windows } from "./platform.ts";
+
 // Give each command its own POSIX session so a timeout also stops its workers.
 export const supervisor = String.raw`
 import os, signal, subprocess, sys, time
@@ -42,6 +44,67 @@ finally:
     p.wait()
 `;
 
+// Windows has no process groups or signals. A job object ends everything in it when its
+// last handle closes, including when this supervisor is itself terminated. budget.py
+// carries the same text because it also runs without this file.
+export const windowsHelpers = String.raw`
+import ctypes, os, subprocess, sys
+from ctypes import wintypes
+
+def join_job():
+    class Basic(ctypes.Structure):
+        _fields_ = [("process_time", ctypes.c_int64), ("job_time", ctypes.c_int64),
+                    ("flags", wintypes.DWORD), ("min_set", ctypes.c_size_t),
+                    ("max_set", ctypes.c_size_t), ("processes", wintypes.DWORD),
+                    ("affinity", ctypes.c_size_t), ("priority", wintypes.DWORD),
+                    ("scheduling", wintypes.DWORD)]
+    class Extended(ctypes.Structure):
+        _fields_ = [("basic", Basic), ("io", ctypes.c_uint64 * 6), ("memory", ctypes.c_size_t * 4)]
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    kernel.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    limits = Extended()
+    limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    job = kernel.CreateJobObjectW(None, None)
+    if not (job and kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+            and kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess())):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return job  # The handle is not inheritable, so only this process keeps the job open.
+
+def locate(name):
+    if os.path.isabs(name):
+        return name
+    # Never search the working directory. It holds the change under test.
+    if os.path.basename(name) == name:
+        for folder in os.environ.get("PATH", "").split(os.pathsep):
+            folder = folder.strip('"')
+            path = os.path.join(folder, name if name.lower().endswith(".exe") else name + ".exe")
+            if os.path.isabs(folder) and os.path.isfile(path):
+                return path
+    # cmd.exe would interpret prompt text passed to a .cmd or .bat launcher.
+    raise OSError("Cannot find " + name + ".exe on PATH. Install the native Windows executable.")
+`;
+
+export const windowsSupervisor = windowsHelpers + String.raw`
+job = join_job()
+try:
+    p = subprocess.Popen([locate(sys.argv[2]), *sys.argv[3:]],
+                         stdin=sys.stdin, stdout=sys.stdout, stderr=sys.stderr)
+except OSError as e:
+    print(e, file=sys.stderr)
+    sys.exit(127)
+try:
+    status = p.wait(timeout=float(sys.argv[1]))
+except subprocess.TimeoutExpired:
+    print("Factory command timed out", file=sys.stderr)
+    status = 124
+# Leaving closes the job and ends whatever the command left running.
+sys.exit(status - 2**32 if status >= 2**31 else status)
+`;
+
 export async function runCommand(binary: string, args: string[], cwd: string, options: {
   timeoutSeconds?: number;
   signal?: AbortSignal;
@@ -52,19 +115,33 @@ export async function runCommand(binary: string, args: string[], cwd: string, op
 } = {}) {
   const { signal, stdin, env, timeoutSeconds = 600 } = options;
   signal?.throwIfAborted();
-  // budget.py owns its own process group and must record interruptions.
-  const child = new Deno.Command("python3", {
-    args: options.budgeted
-      ? args
-      : ["-I", "-c", supervisor, String(timeoutSeconds), binary, ...args],
+  const runner = await python();
+  const tool = binary === "python3" ? runner : binary === "sh" ? await shell() : binary;
+  // budget.py owns its own process group and must record interruptions. Windows cannot
+  // signal it, so closing its input is the request to stop.
+  const stopByInput = windows && !!options.budgeted;
+  signal?.throwIfAborted();
+  const child = new Deno.Command(runner, {
+    args: options.budgeted ? args : [
+      "-I",
+      "-c",
+      windows ? windowsSupervisor : supervisor,
+      String(timeoutSeconds),
+      tool,
+      ...args,
+    ],
     cwd,
-    env,
+    env: stopByInput ? { ...env, FACTORY_STOP_ON_INPUT_CLOSE: "1" } : env,
     clearEnv: options.clearEnv,
-    stdin: stdin === undefined ? "null" : "piped",
+    stdin: stdin === undefined && !stopByInput ? "null" : "piped",
     stdout: "piped",
     stderr: "piped",
   }).spawn();
   const cancel = () => {
+    if (stopByInput) {
+      child.stdin.close().catch(() => {});
+      return;
+    }
     try {
       child.kill("SIGTERM");
     } catch (e) {
@@ -88,5 +165,6 @@ export async function runCommand(binary: string, args: string[], cwd: string, op
     return result;
   } finally {
     signal?.removeEventListener("abort", cancel);
+    if (stopByInput) await child.stdin.close().catch(() => {});
   }
 }

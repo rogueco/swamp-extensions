@@ -309,7 +309,7 @@ For the kit itself, see the [lifecycle model and regression commands](developmen
 mutation checks. Keep shorter project timeouts. A timeout stays incomplete. Earlier
 checks and retries consume the same allowance. A fresh delivery gets a fresh ID.
 
-Formal commands require Python 3 on POSIX and `skills/formal-model/budget.py`.
+Formal commands require Python 3 and `skills/formal-model/budget.py`.
 Copy the whole skill directory when installing. Run foreground commands only.
 The supervisor locks a ledger under the controller’s `.swamp/factory-evidence` directory (Git directory for standalone checks), exports
 `FACTORY_FORMAL_REMAINING_MS` and stops its own command group at the deadline.

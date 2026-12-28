@@ -1,3 +1,4 @@
+import { realPath, resolve } from "../extensions/behaviors/_lib/platform.ts";
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { parse } from "jsr:@std/yaml@1.0.5";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ import { checkTicket } from "../extensions/behaviors/_lib/writing_check.ts";
 const brief = await Deno.readTextFile("docs/first-ticket.yaml");
 const ticket = parse(brief) as Record<string, unknown>;
 async function scratch(test: (root: string) => Promise<void>) {
-  const root = await Deno.realPath(await Deno.makeTempDir());
+  const root = await realPath(await Deno.makeTempDir());
   try {
     await test(root);
   } finally {
@@ -57,7 +58,7 @@ Deno.test("onboarding discovers six stacks and never invokes a candidate command
 Deno.test("guided setup previews, validates, creates once and preserves local choices", () =>
   scratch(async (root) => {
     const file = join(root, "factory-kit.yaml");
-    const repo = join(root, "source with spaces");
+    const repo = resolve(root, "source with spaces");
     await Deno.mkdir(repo);
     const write = (ask: typeof yes, test = examples.go.test as string) =>
       createProfile(root, repo, ask, "go", test);

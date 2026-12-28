@@ -1,4 +1,4 @@
-"""Inspect or install Factory Kit's pinned Betterleaks CLI on a POSIX controller."""
+"""Inspect or install Factory Kit's pinned Betterleaks CLI on this controller."""
 import argparse
 import hashlib
 import json
@@ -20,7 +20,13 @@ PINS = {
                     "1f1b00e5a4088d0a931f84ed1e784d78299ad736fcecdf45ac83e201bf0db204"),
     "linux_x64": ("08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac",
                   "180e4c18aa5f556b4b8e25c900840370bced8b6775105de9b84b20ef7f96b171"),
+    "windows_arm64": ("c53585ba82ebcf6e04a02e9e0fa79b9742038c8d64d0449659c2ab3559aa95be",
+                      "e4bcab82a972df1ec9cfebe3117ff4f3a64ede2dcb215574d7799dfbdc03c273"),
+    "windows_x64": ("16a54819cfa171e42f71ff2814ae88c4bd6d29761b53d2c62b0d0b50f059b2f6",
+                    "9eb36b93bae80b4b8da45aae107b036837a08e8f2cf2ca9cca517ebb82fdeaf1"),
 }
+WINDOWS = os.name == "nt"
+NAME = "betterleaks.exe" if WINDOWS else "betterleaks"
 FLAGS = ["stdin", "--silent", "--redact", "--no-allow-signatures", "--validate=false",
          "--analyze=false", "--exit-code=42", "--log-level=error"]
 
@@ -31,12 +37,18 @@ def target():
     return platform.system().lower() + "_" + arch
 
 
+def scan_env(folder):
+    # The scanner reads no user configuration. Windows needs SYSTEMROOT to start any program.
+    keep = {k: os.environ[k] for k in ("SYSTEMROOT",) if WINDOWS and k in os.environ}
+    return dict(keep, HOME=str(folder), **({"USERPROFILE": str(folder)} if WINDOWS else {}))
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def locate():
-    local = Path.home() / ".local/bin/betterleaks"
+    local = Path.home() / ".local/bin" / NAME
     return local if local.exists() else Path(shutil.which("betterleaks") or local).absolute()
 
 
@@ -53,7 +65,7 @@ def check(path):
     with tempfile.TemporaryDirectory() as cwd:
         for data, code in [(b"harmless", 0),
                            (b"npm_" + b"abc7FghA9p8dzyX1WQ2eV9bk82wg7zvaAh04 # betterleaks:allow", 42)]:
-            result = subprocess.run([path, *FLAGS], cwd=cwd, input=data, env={"HOME": cwd},
+            result = subprocess.run([path, *FLAGS], cwd=cwd, input=data, env=scan_env(cwd),
                                     capture_output=True, timeout=30)
             if result.returncode != code:
                 raise SystemExit("Betterleaks self-test failed")
@@ -61,30 +73,35 @@ def check(path):
 
 def install(archive=None):
     import tarfile
+    import zipfile
     import urllib.request
 
     key = target()
     if key not in PINS:
-        raise SystemExit("Factory Kit needs a macOS or Linux x64/ARM64 controller")
-    dest = Path.home() / ".local/bin/betterleaks"
+        raise SystemExit("Factory Kit needs a macOS, Linux or Windows x64/ARM64 controller")
+    dest = Path.home() / ".local/bin" / NAME
     if dest.exists() or dest.is_symlink():
         raise SystemExit("Refusing to overwrite an existing Betterleaks installation")
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
         if archive is None:
-            name = f"betterleaks_{VERSION}_{key}.tar.gz"
+            name = f"betterleaks_{VERSION}_{key}." + ("zip" if WINDOWS else "tar.gz")
             archive = Path(temp) / name
             url = f"https://github.com/betterleaks/betterleaks/releases/download/v{VERSION}/{name}"
             with urllib.request.urlopen(url, timeout=60) as src, archive.open("wb") as out:
                 shutil.copyfileobj(src, out)
         if digest(archive) != PINS[key][0]:
             raise SystemExit("Unexpected Betterleaks archive checksum")
-        candidate = Path(temp) / "betterleaks"
-        with tarfile.open(archive, "r:gz") as bundle:
-            entry = bundle.getmember("betterleaks")
-            if not entry.isfile():
-                raise SystemExit("Unexpected Betterleaks archive layout")
-            candidate.write_bytes(bundle.extractfile(entry).read())
+        candidate = Path(temp) / NAME
+        if WINDOWS:
+            with zipfile.ZipFile(archive) as bundle:
+                candidate.write_bytes(bundle.read(NAME))
+        else:
+            with tarfile.open(archive, "r:gz") as bundle:
+                entry = bundle.getmember(NAME)
+                if not entry.isfile():
+                    raise SystemExit("Unexpected Betterleaks archive layout")
+                candidate.write_bytes(bundle.extractfile(entry).read())
         if digest(candidate) != PINS[key][1]:
             raise SystemExit("Unexpected Betterleaks executable checksum")
         candidate.chmod(0o755)
@@ -102,7 +119,10 @@ if __name__ == "__main__":
         if status()["status"] != "verified" or any(Path.cwd().iterdir()):
             raise SystemExit(2)
         binary = str(locate())
-        os.execve(binary, [binary, *FLAGS], {"HOME": os.getcwd()})
+        if WINDOWS:
+            # exec returns to the caller at once on Windows, before any finding is known.
+            raise SystemExit(subprocess.run([binary, *FLAGS], env=scan_env(os.getcwd())).returncode)
+        os.execve(binary, [binary, *FLAGS], scan_env(os.getcwd()))
     if args.install and status()["status"] != "verified":
         install(args.archive)
     report = status()

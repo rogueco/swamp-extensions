@@ -1,3 +1,4 @@
+import { realPath, slashes } from "./_lib/platform.ts";
 import { ownerImageSection, Screenshots } from "./_lib/review_images.ts";
 import { bindReservation } from "./_lib/reservations.ts";
 import { scanText } from "./_lib/secret_scan.ts";
@@ -571,7 +572,7 @@ async function recordReview(
 /** Swamp delivery behavior for ticket validation, review, verification and PR evidence. */
 export const model = {
   type: "@rogueco/factory-kit/delivery",
-  version: "2026.12.27.4",
+  version: "2026.12.28.1",
   globalArguments: z.object({
     projectName: z.string().default("default"),
     /** Optional Google Gemini API key supplied via a Swamp vault for Stage 04/05 cross-provider calls. */
@@ -1528,7 +1529,7 @@ export const model = {
         },
         ctx: SwampCtx,
       ) => {
-        const parentDir = args.path.split("/").slice(0, -1).join("/");
+        const parentDir = slashes(args.path).split("/").slice(0, -1).join("/");
         if (parentDir) {
           await Deno.mkdir(parentDir, { recursive: true });
         }
@@ -1745,7 +1746,7 @@ export const model = {
         if (!ctx.repoDir || !/^[a-z][a-z0-9-]{0,62}$/.test(args.workItem)) {
           throw Error("A controller and a valid work item are required for PR output");
         }
-        const controller = await Deno.realPath(ctx.repoDir);
+        const controller = await realPath(ctx.repoDir);
         let dir = controller;
         for (const part of [".swamp", "factory-pr"]) {
           dir += "/" + part;
@@ -1754,7 +1755,7 @@ export const model = {
           } catch (e) {
             if (!(e instanceof Deno.errors.AlreadyExists)) throw e;
           }
-          if (!(await Deno.lstat(dir)).isDirectory || await Deno.realPath(dir) !== dir) {
+          if (!(await Deno.lstat(dir)).isDirectory || await realPath(dir) !== dir) {
             throw Error("Refusing redirected PR directory");
           }
         }

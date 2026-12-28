@@ -1,3 +1,4 @@
+import { realPath, windows } from "./platform.ts";
 import { scanText } from "./secret_scan.ts";
 import {
   imageInstructions,
@@ -502,6 +503,23 @@ const FRESH_SESSION_ENV = [
   "XDG_DATA_HOME",
   "XDG_CACHE_HOME",
   "CLAUDE_CONFIG_DIR",
+  // Windows programs cannot start or find their own sign-in without these.
+  ...(windows
+    ? [
+      "SYSTEMROOT",
+      "SYSTEMDRIVE",
+      "COMSPEC",
+      "PATHEXT",
+      "USERPROFILE",
+      "USERNAME",
+      "APPDATA",
+      "LOCALAPPDATA",
+      "PROGRAMDATA",
+      "PROGRAMFILES",
+      "TEMP",
+      "TMP",
+    ]
+    : []),
 ];
 
 export const reviewCliDeps = {
@@ -578,7 +596,7 @@ function cliCandidate(input: AgyCliInput, reviewer: Reviewer, signal?: AbortSign
     images: ReviewImage[],
     use: (folder: string, paths: string[]) => Promise<Reply>,
   ) => {
-    const folder = await Deno.realPath(await Deno.makeTempDir({ prefix: "factory-review-" }));
+    const folder = await realPath(await Deno.makeTempDir({ prefix: "factory-review-" }));
     try {
       return await use(folder, await writeImages(folder, images));
     } finally {

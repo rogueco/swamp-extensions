@@ -20,6 +20,32 @@ For a source installation use `kit=.` and `skills=skills` instead. Run all
 commands from the controller root. Swamp's default [local datastore](storage.md)
 needs no extra setup.
 
+### Windows controllers
+
+Install Git for Windows, Python 3.10 or later and the native `.exe` release of each
+agent CLI you use. The kit finds Git's `sh.exe` and the real Python itself. It ignores
+the Microsoft Store placeholder for `python3`. It never starts `.cmd` or `.bat`
+launchers, or programs found in the checkout.
+
+In PowerShell, use `python` for `python3` in this guide and allow each Python name:
+
+```powershell
+$env:PATH = "$HOME\.swamp\deno;$env:PATH"
+$kit = ".swamp/pulled-extensions/@rogueco/factory-kit/files"
+$skills = ".agents/skills"
+python -I "$skills/setup-factory/betterleaks.py" --install
+deno run --allow-read "--allow-run=python3,python,py" "$kit/scripts/setup.ts" ../my-app
+```
+
+- Checks run in Git's `sh`. Write paths with `/` and MSBuild switches as `-t:Build`,
+  because `sh` rewrites arguments that start with `/`.
+- A timeout or cancellation ends the whole command at once. Checks get no time to
+  clean up, so have them recover from an earlier interrupted run.
+- Private file modes do not exist on Windows. Keep the controller in a folder that
+  only your account can read.
+- The `factory` command, source sync, improvement schedule and iOS runners need
+  macOS or Linux. Static analysis profiles are only tested there.
+
 ## 2. Inspect the application and choose checks
 
 ```sh

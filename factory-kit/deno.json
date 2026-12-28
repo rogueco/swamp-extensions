@@ -10,6 +10,7 @@
     "fmt": "deno fmt extensions/behaviors/ scripts/",
     "fmt:check": "deno fmt --check extensions/behaviors/ scripts/",
     "test": "deno test --allow-read --allow-write --allow-run=git,sh,python3 extensions/behaviors/ scripts/",
+    "test:windows": "deno test --allow-read --allow-write --allow-env --allow-run extensions/behaviors/ scripts/",
     "signal": "deno run --allow-read --allow-write --allow-run=swamp,git scripts/signal.ts",
     "orchestrate": "deno run --allow-read --allow-write --allow-run --allow-env scripts/orchestrate.ts",
     "stage": "deno run --allow-read --allow-write --allow-run=swamp,deno scripts/stage.ts",

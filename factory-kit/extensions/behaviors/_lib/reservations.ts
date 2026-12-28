@@ -1,3 +1,4 @@
+import { realPath } from "./platform.ts";
 import { z } from "npm:zod@4.3.6";
 
 const directory = z.string().min(1).max(512).refine((p) =>
@@ -176,7 +177,7 @@ export async function bindReservation(
   if (
     !lease || lease.item !== args.workItem || lease.source !== args.sourcePath ||
     lease.readOnly !== (args.lane === "design-only") ||
-    (rev && args.kitSkillsDir !== await Deno.realPath(root) + "/skills-r" + rev)
+    (rev && args.kitSkillsDir !== await realPath(root) + "/skills-r" + rev)
   ) throw Error("Invalid delivery reservation");
   const permit = lease.restartPermit;
   if (permit || (args.lane === "full-delivery" && args.restartFrom)) {

@@ -3,7 +3,7 @@
 import argparse
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import runpy
 
@@ -82,7 +82,8 @@ def inventory(root):
         for name in files:
             path = Path(directory, name)
             if not path.is_symlink():
-                paths.append(path.relative_to(root))
+                # Reports, CI matching and profiles use / on every system.
+                paths.append(PurePosixPath(path.relative_to(root).as_posix()))
     return sorted(paths)
 
 

@@ -101,8 +101,8 @@ runners. It never starts agents or runs application tests.
 
 ### Controller setup
 
-All lanes check for Betterleaks 2.0.3 before design. On a macOS or Linux
-controller (ARM64 or x64), run `python3 -I skills/setup-factory/betterleaks.py --install`
+All lanes check for Betterleaks 2.0.3 before design. On a macOS, Linux or
+Windows controller (ARM64 or x64), run `python3 -I skills/setup-factory/betterleaks.py --install`
 once as the controller user. For a pulled extension, use the enrolled skills
 directory, such as `.agents/skills`. Omit `--install` for an offline self-test.
 The installer verifies the archive and binary and never replaces an existing

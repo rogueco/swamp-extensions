@@ -1,7 +1,7 @@
 import { ownerImageSection } from "./review_images.ts";
 import { scanText } from "./secret_scan.ts";
 import { parse } from "jsr:@std/yaml@1.0.5";
-import { resolve } from "node:path";
+import { resolve, slashes } from "./platform.ts";
 import { z } from "npm:zod@4.3.6";
 import {
   DestinationFields,
@@ -69,7 +69,7 @@ export async function publicationTarget(root: string | undefined, target: Target
   if (!root || !target.sourcePath) throw Error("Full Delivery needs a trusted controller");
   const p = profile.parse(parse(await Deno.readTextFile(resolve(root, "factory-kit.yaml"))));
   const matches = p.targets.filter((t) =>
-    t.repoPath && resolve(root, t.repoPath) === target.sourcePath &&
+    t.repoPath && resolve(root, t.repoPath) === slashes(target.sourcePath ?? "") &&
     t.sourceRemote === target.sourceRemote &&
     t.baseBranch === target.sourceBase
   );

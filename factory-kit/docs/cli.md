@@ -2,6 +2,7 @@
 
 The command is optional. It uses the same delivery launcher, permissions,
 ticket schema and approval rules as the [first-ticket guide](first-ticket.md).
+It needs macOS or Linux. On Windows use the [scripts directly](first-ticket.md#windows-controllers).
 You need a trusted Swamp controller, a separate application checkout, Git,
 Deno 2.9 and Python 3.10+ on macOS or Linux. Use a current Swamp CLI
 with behavior support. Tested with `20261201.011512.0`. Sign in with `swamp auth login` and verify with `swamp auth whoami`. Check `swamp --version`,

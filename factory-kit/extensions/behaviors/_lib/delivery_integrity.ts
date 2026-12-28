@@ -1,3 +1,4 @@
+import { realPath } from "./platform.ts";
 import { type ScanContext, scanText } from "./secret_scan.ts";
 import { ReviewEvidence, reviewEvidenceText } from "./gates.ts";
 import { imageInstructions, reviewCoverage, Screenshots, writeImages } from "./review_images.ts";
@@ -189,9 +190,9 @@ export async function prepareReview(
     throw Error("Candidate moved before review");
   }
   const baseSha = await base(args.workingDir, args.diffBase);
-  const root = await Deno.realPath(controller) + "/.swamp/factory-reviews";
+  const root = await realPath(controller) + "/.swamp/factory-reviews";
   await Deno.mkdir(root, { recursive: true, mode: 0o700 });
-  if (await Deno.realPath(root) !== root) throw Error("Redirected review directory");
+  if (await realPath(root) !== root) throw Error("Redirected review directory");
   const nonce = crypto.randomUUID(), snapshotDir = root + "/" + nonce;
   await Deno.mkdir(snapshotDir, { mode: 0o700 });
   try {
@@ -270,9 +271,9 @@ export async function prepareReview(
 
 export async function finishReview(raw: Snapshot, controller: string) {
   const s = Snapshot.parse(raw);
-  const root = await Deno.realPath(controller) + "/.swamp/factory-reviews";
+  const root = await realPath(controller) + "/.swamp/factory-reviews";
   if (
-    s.snapshotDir !== root + "/" + s.nonce || await Deno.realPath(s.snapshotDir) !== s.snapshotDir
+    s.snapshotDir !== root + "/" + s.nonce || await realPath(s.snapshotDir) !== s.snapshotDir
   ) {
     throw Error("Unknown review snapshot");
   }

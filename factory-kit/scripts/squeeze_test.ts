@@ -1,3 +1,4 @@
+import { realPath, resolve } from "../extensions/behaviors/_lib/platform.ts";
 import { assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { blockStoppedDelivery, checkBinding, prepare, restartInputs } from "./squeeze.ts";
 import { claim, loadNodeStates, openDb, syncManifestToDb } from "./orchestrate.ts";
@@ -42,7 +43,7 @@ Deno.test("Squeeze uses profile authority, including instructions, issue routing
     assertEquals(inputs.workItem, "ex-42");
     assertEquals(inputs.lane, "guided");
     assertEquals(inputs.ticketBrief, "No data\nSynthetic data only");
-    assertEquals(inputs.worktreeRoot, root + "/work/service");
+    assertEquals(inputs.worktreeRoot, resolve(root, "work/service"));
     for (
       const [key, extra] of [
         ["EX-1", { gates: [] }],
@@ -123,7 +124,7 @@ nodes:
 });
 
 Deno.test("restart pins the prior stopped run, original repository, approved bytes and clean branch", async () => {
-  const root = await Deno.realPath(await Deno.makeTempDir());
+  const root = await realPath(await Deno.makeTempDir());
   const git = async (cwd: string, ...args: string[]) => {
     const p = await new Deno.Command("git", { cwd, args }).output();
     if (!p.success) throw Error(new TextDecoder().decode(p.stderr));
@@ -307,7 +308,7 @@ Deno.test("restart pins the prior stopped run, original repository, approved byt
 });
 
 Deno.test("unattended restarts need the controller's setting, an authorised design and a traceable limit", async () => {
-  const root = await Deno.realPath(await Deno.makeTempDir());
+  const root = await realPath(await Deno.makeTempDir());
   const git = async (cwd: string, ...args: string[]) => {
     const p = await new Deno.Command("git", { cwd, args }).output();
     if (!p.success) throw Error(new TextDecoder().decode(p.stderr));

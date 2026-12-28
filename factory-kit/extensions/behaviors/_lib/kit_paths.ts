@@ -1,15 +1,15 @@
-import { resolve } from "node:path";
+import { realPath, resolve } from "./platform.ts";
 
 // Source controllers use skills/. Swamp installs skills into the enrolled tool's directory.
 const locations = ["skills", ".claude/skills", ".agents/skills", ".kiro/skills", ".cursor/skills"];
 
 export async function skillsDir(root: string, required = true) {
-  const base = await Deno.realPath(root);
+  const base = await realPath(root);
   for (const path of locations) {
     const dir = resolve(base, path);
     try {
       const runner = dir + "/formal-model/budget.py";
-      if (!(await Deno.lstat(runner)).isFile || await Deno.realPath(runner) !== runner) {
+      if (!(await Deno.lstat(runner)).isFile || await realPath(runner) !== runner) {
         throw Error("Refusing redirected Factory Kit skills");
       }
       return dir;
@@ -29,7 +29,7 @@ export async function checkedHelper(skills: string, rel: string) {
   const path = resolve(skills, rel);
   if (
     !path.startsWith(skills + "/") || !(await Deno.lstat(path)).isFile ||
-    await Deno.realPath(path) !== path
+    await realPath(path) !== path
   ) {
     throw Error("Refusing redirected Factory Kit helper");
   }

@@ -1,5 +1,5 @@
 import { DesignBinding, verifyDesign } from "../extensions/behaviors/_lib/delivery_integrity.ts";
-import { resolve } from "node:path";
+import { realPath, resolve, windows } from "../extensions/behaviors/_lib/platform.ts";
 import { z } from "npm:zod@4.3.6";
 import {
   allocate,
@@ -19,7 +19,7 @@ export function deliveryName(name: string) {
 const decoder = new TextDecoder();
 async function read(path: string) {
   try {
-    if (await Deno.realPath(path) !== resolve(await Deno.realPath("."), path)) {
+    if (await realPath(path) !== resolve(await realPath("."), path)) {
       throw Error("Unsafe controller path");
     }
     return JSON.parse(await Deno.readTextFile(path));
@@ -38,7 +38,9 @@ async function save(state: Registry) {
 export async function locked<T>(fn: () => Promise<T>) {
   const lock = await Deno.open(".swamp/factory-sync.lock", {
     create: true,
-    append: true,
+    // Windows refuses to lock a file that is open only for appending.
+    read: true,
+    write: true,
     mode: 0o600,
   });
   try {
@@ -64,8 +66,19 @@ async function output(bin: string, args: string[], cwd?: string, signal?: AbortS
 }
 const git = (cwd: string, ...args: string[]) =>
   output("git", ["--no-optional-locks", ...args], cwd);
+/** Reads `ps -axo pid=` or `tasklist /FO CSV /NH`. */
+export function processIds(table: string, csv = windows) {
+  const ids = csv
+    ? [...table.matchAll(/^"[^"]*","(\d+)"/gm)].map((row) => Number(row[1]))
+    : table.trim().split(/\s+/).map(Number);
+  // An unreadable table must not make every running delivery look abandoned.
+  if (!ids.length || !ids.every((id) => Number.isSafeInteger(id))) {
+    throw Error("Cannot read the process list");
+  }
+  return new Set(ids);
+}
 async function repoKey(path: string) {
-  return await Deno.realPath(
+  return await realPath(
     (await git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")).trim(),
   );
 }
@@ -73,7 +86,7 @@ async function history(...args: string[]) {
   return JSON.parse(await output("swamp", ["workflow", ...args, "--json", "--no-telemetry"]));
 }
 async function hash(file: string) {
-  if (await Deno.realPath(file) !== resolve(await Deno.realPath("."), file)) {
+  if (await realPath(file) !== resolve(await realPath("."), file)) {
     throw Error("Redirected runtime file");
   }
   return Array.from(
@@ -268,7 +281,7 @@ export async function launchDelivery(
       reservationId: lease.id,
       ticketBrief: [args.ticketBrief, ...instructions].join("\n"),
       ...(revision
-        ? { kitBehaviorName: revision.behavior, kitSkillsDir: await Deno.realPath(revision.skills) }
+        ? { kitBehaviorName: revision.behavior, kitSkillsDir: await realPath(revision.skills) }
         : {}),
     };
     if (pin) lease.runtimeDigest = pin.digest;
@@ -654,7 +667,7 @@ export function recoveryAction(
 async function blockOrphan(id: string) {
   const path = ".swamp/sdlc-telemetry.sqlite";
   try {
-    if (await Deno.realPath(path) !== resolve(await Deno.realPath("."), path)) {
+    if (await realPath(path) !== resolve(await realPath("."), path)) {
       throw Error("Redirected rollout database");
     }
   } catch (e) {
@@ -683,8 +696,10 @@ async function recover(id: string) {
     const { state, rows, pending } = await inventory();
     const lease = state.leases.find((l) => l.id === id);
     if (!lease) throw Error("Unknown reservation");
-    const live = new Set(
-      (await output("/bin/ps", ["-axo", "pid="])).trim().split(/\s+/).map(Number),
+    const live = processIds(
+      windows
+        ? await output("tasklist", ["/FO", "CSV", "/NH"])
+        : await output("/bin/ps", ["-axo", "pid="]),
     );
     const action = recoveryAction(
       lease,

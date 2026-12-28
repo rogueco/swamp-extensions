@@ -1,3 +1,4 @@
+import { realPath } from "./_lib/platform.ts";
 import { type LogContext, loggedMethods } from "./_lib/logging.ts";
 import { checkedHelper, skillsDir } from "./_lib/kit_paths.ts";
 import { runCommand } from "./_lib/process.ts";
@@ -14,7 +15,7 @@ const counts = z.object({
 /** Run the local improvement collector and publish only aggregate counts to Swamp. */
 export const model = {
   type: "@rogueco/factory-kit/improvement",
-  version: "2026.12.27.4",
+  version: "2026.12.28.1",
   globalArguments: z.object({}),
   resources: {
     summary: {
@@ -37,7 +38,7 @@ export const model = {
         },
       ) => {
         const { mode } = input.parse(args);
-        const root = await Deno.realPath(ctx.repoDir ?? Deno.cwd());
+        const root = await realPath(ctx.repoDir ?? Deno.cwd());
         const collector = await checkedHelper(await skillsDir(root), "factory-improve/improve.py");
         const out = await runCommand("python3", ["-B", collector, "run", "--mode", mode], root, {
           signal: ctx.signal,
