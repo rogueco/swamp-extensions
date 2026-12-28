@@ -255,7 +255,10 @@ async function executable(path: string) {
     const file = await Deno.stat(path);
     return file.isFile && (windows || Boolean((file.mode ?? 0) & 0o111));
   } catch (e) {
-    if (e instanceof Deno.errors.NotFound || e instanceof Deno.errors.NotADirectory) return false;
+    // Windows cannot open the Microsoft Store placeholders that it puts on PATH.
+    if (windows || e instanceof Deno.errors.NotFound || e instanceof Deno.errors.NotADirectory) {
+      return false;
+    }
     throw e;
   }
 }

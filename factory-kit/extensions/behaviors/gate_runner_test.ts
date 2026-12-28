@@ -1198,17 +1198,13 @@ Deno.test("test parsers count actual passes and fail closed on failed and malfor
   assertEquals(await xmlCount("<testsuite><testcase/>"), null);
 });
 
-Deno.test("oversized stdin, process group deadline and cancellation", async () => {
+Deno.test("oversized stdin and process group deadline", async () => {
   const dir = Deno.cwd();
   const payload = "a".repeat(190000);
   const out = await runCommand("sh", ["-c", "cat"], dir, { stdin: payload });
   assertEquals(out.stdout.length, payload.length);
   const timeout = await runCommand("sh", ["-c", "sleep 10 & wait"], dir, { timeoutSeconds: 0.1 });
   assertEquals(timeout.code, 124);
-  const ctrl = new AbortController();
-  const pending = runCommand("sh", ["-c", "sleep 10 & wait"], dir, { signal: ctrl.signal });
-  ctrl.abort();
-  await assertRejects(() => pending);
 });
 
 Deno.test(

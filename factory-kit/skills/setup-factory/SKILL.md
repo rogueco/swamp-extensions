@@ -10,6 +10,7 @@ Use the controller root. For a source install run `deno task setup REPOSITORY`
 to get the inventory and `deno task setup --examples` for command examples.
 For a registry install set `kit=.swamp/pulled-extensions/@rogueco/factory-kit/files`
 and use `deno run --allow-read --allow-run=python3 "$kit/scripts/setup.ts" REPOSITORY`.
+On Windows read "Windows controllers" in `docs/first-ticket.md` first.
 See `docs/first-ticket.md` and `docs/storage.md` under the kit files.
 
 For interactive setup add `--guided` after the repository and grant the

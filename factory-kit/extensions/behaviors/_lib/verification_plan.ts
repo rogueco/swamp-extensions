@@ -1,4 +1,4 @@
-import { slashes } from "./platform.ts";
+import { slashes, windows } from "./platform.ts";
 import { z } from "npm:zod@4.3.6";
 import { InvariantName } from "./gates.ts";
 import type { GateCommand } from "./gate_runner.ts";
@@ -95,7 +95,11 @@ const Target = z.object({
   ).optional(),
 }).strict();
 export const Registry = z.object({ targets: z.array(Target) }).strict();
-export async function targetFor(skills: string | undefined, source: string | undefined) {
+export async function targetFor(
+  skills: string | undefined,
+  source: string | undefined,
+  onWindows = windows,
+) {
   if (!skills || !source) return;
   let raw;
   try {
@@ -105,9 +109,10 @@ export async function targetFor(skills: string | undefined, source: string | und
     throw e;
   }
   const repo = slashes(source).replace(/\/+$/, "").split("/").pop()!.replace(/\.git$/, "");
-  const targets = Registry.parse(JSON.parse(raw)).targets.filter((t) =>
-    t.repositories.includes(repo)
-  );
+  // Windows opens Orders-API and orders-api alike, so either must keep its checks.
+  const same = (name: string) =>
+    onWindows ? name.toLowerCase() === repo.toLowerCase() : name === repo;
+  const targets = Registry.parse(JSON.parse(raw)).targets.filter((t) => t.repositories.some(same));
   if (targets.length > 1) throw Error("Ambiguous verification profile for " + repo);
   const target = targets[0];
   if (target?.ci === "cargo" && !target.extraGates) {

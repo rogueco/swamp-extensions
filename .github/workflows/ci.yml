@@ -117,6 +117,8 @@ jobs:
       - name: Install and verify pinned Betterleaks
         run: python -I skills/setup-factory/betterleaks.py --install
       - run: deno task check
+      - name: Inspect a project with the documented permissions
+        run: deno task setup:windows .
       - run: deno task test:windows
 
   quality:

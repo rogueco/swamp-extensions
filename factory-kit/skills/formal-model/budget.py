@@ -15,6 +15,8 @@ if WINDOWS:
     import ctypes
     from ctypes import wintypes
     import msvcrt
+    # Never start Git, Java or another tool from the checkout, here or in the check.
+    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
 else:
     import fcntl
 
@@ -46,18 +48,29 @@ def join_job():
         raise ctypes.WinError(ctypes.get_last_error())
     return job  # The handle is not inheritable, so only this process keeps the job open.
 
+def in_checkout(path):
+    here = os.path.normcase(os.path.realpath(os.getcwd()))
+    for spelling in (os.path.abspath(path), os.path.realpath(path)):
+        try:
+            if os.path.commonpath([os.path.normcase(spelling), here]) == here:
+                return True
+        except ValueError:
+            pass  # Another drive.
+    return False
+
 def locate(name):
     if os.path.isabs(name):
-        return name
-    # Never search the working directory. It holds the change under test.
-    if os.path.basename(name) == name:
+        # cmd.exe would interpret prompt text passed to a .cmd or .bat launcher.
+        if name.lower().endswith(".exe"):
+            return name
+    elif os.path.basename(name) == name:
         for folder in os.environ.get("PATH", "").split(os.pathsep):
             folder = folder.strip('"')
             path = os.path.join(folder, name if name.lower().endswith(".exe") else name + ".exe")
-            if os.path.isabs(folder) and os.path.isfile(path):
+            # The working directory holds the change under test. Never take a tool from it.
+            if os.path.isabs(folder) and os.path.isfile(path) and not in_checkout(path):
                 return path
-    # cmd.exe would interpret prompt text passed to a .cmd or .bat launcher.
-    raise OSError("Cannot find " + name + ".exe on PATH. Install the native Windows executable.")
+    raise OSError("Cannot find a native .exe for " + name + " on PATH outside the checkout.")
 """
 
 
@@ -81,6 +94,12 @@ def input_closed():
 def launch(command, env):
     if not WINDOWS:
         return subprocess.Popen(command, start_new_session=True, env=env)
+    if command[0] == "python3":
+        command = [sys.executable, *command[1:]]  # Not the Microsoft Store placeholder.
+    elif command[0] in {"sh", "bash"}:
+        # Git's own shell. The bash.exe in System32 starts WSL instead.
+        git = Path(subprocess.check_output(["git", "--exec-path"], encoding="utf-8").strip())
+        command = [str(git.parents[2] / "bin" / (command[0] + ".exe")), *command[1:]]
     # The child joins its own job before it starts the check. Killing it ends the whole tree.
     # Input stays with this process, where closing it means stop.
     runner = WINDOWS_HELPERS + """
@@ -137,7 +156,12 @@ def run():
         parser.error("supply 1 to 86400 seconds and a foreground command")
     if os.environ.get("FACTORY_FORMAL_REMAINING_MS"):
         sys.exit("Nested formal budgets are forbidden. Use the current delivery allowance.")
-    git = subprocess.check_output(["git", "rev-parse", "--absolute-git-dir"], text=True).strip()
+    if WINDOWS:
+        # If this process is itself terminated, end everything it started.
+        helpers = {}
+        exec(WINDOWS_HELPERS, helpers)
+        job = helpers["join_job"]()  # noqa: F841 - closing the handle ends the job
+    git = subprocess.check_output(["git", "rev-parse", "--absolute-git-dir"], encoding="utf-8").strip()
     controller = Path(__file__).resolve().parents[2]
     if controller.name in {".agents", ".claude", ".kiro", ".cursor"}:
         controller = controller.parent
@@ -185,11 +209,6 @@ def run():
             if hasattr(signal, name):
                 signal.signal(getattr(signal, name), interrupt)
         watched = os.environ.pop("FACTORY_STOP_ON_INPUT_CLOSE", None) and WINDOWS
-        if WINDOWS:
-            # If this process is itself terminated, end the check with it.
-            helpers = {}
-            exec(WINDOWS_HELPERS, helpers)
-            job = helpers["join_job"]()  # noqa: F841 - closing the handle ends the job
 
         # The supervisor owns scratch because SIGKILL bypasses child EXIT traps.
         # Windows can hold a killed program's files open for a moment.

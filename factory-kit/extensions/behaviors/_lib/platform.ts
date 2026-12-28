@@ -7,23 +7,26 @@ export const windows = Deno.build.os === "windows";
 export const slashes = (path: string) => windows ? path.replaceAll("\\", "/") : path;
 export const resolve = (...parts: string[]) => slashes(nativeResolve(...parts));
 export const realPath = async (path: string) => slashes(await Deno.realPath(path));
-export const absolute = (path: string) => isAbsolute(path);
+// On Windows \\a and /a still depend on the current drive, so they are not absolute.
+export const absolute = (path: string, onWindows = windows) =>
+  onWindows ? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(path) : isAbsolute(path);
 
 const probe = "import sys; sys.version_info >= (3, 10) or sys.exit(1); print(sys.executable)";
 let interpreter: Promise<string> | undefined;
 
-async function findPython() {
+export async function findPython(names = ["python3", "python", "py"]) {
   // Windows ships a python3.exe that only opens the Microsoft Store, so run each candidate.
-  for (const name of ["python3", "python", "py"]) {
+  for (const name of names) {
     try {
       const out = await new Deno.Command(name, {
-        args: ["-I", "-c", probe],
+        args: ["-I", "-X", "utf8", "-c", probe],
         stdin: "null",
         stdout: "piped",
         stderr: "null",
+        signal: AbortSignal.timeout(20_000),
       }).output();
       const path = new TextDecoder().decode(out.stdout).trim();
-      if (out.success && isAbsolute(path)) return slashes(path);
+      if (out.success && absolute(path) && (await Deno.stat(path)).isFile) return slashes(path);
     } catch (e) {
       if (
         !(e instanceof Deno.errors.NotFound || e instanceof Deno.errors.PermissionDenied ||
@@ -54,6 +57,7 @@ async function findShell() {
     stdin: "null",
     stdout: "piped",
     stderr: "null",
+    signal: AbortSignal.timeout(20_000),
   }).output();
   // Git for Windows reports ROOT/mingw64/libexec/git-core. WSL's bash.exe is not a substitute.
   const root = resolve(new TextDecoder().decode(out.stdout).trim(), "../../..");
@@ -81,11 +85,13 @@ export async function shell() {
 /** Arguments that run one configured check through sh. */
 export async function shellCommand(command: string) {
   if (!windows) return ["sh", "-c", command];
-  // Commands name python3. Point it, here and in nested scripts, at the interpreter found above.
+  // Commands name python3. Point it, here and in nested shell scripts, at the interpreter found above.
   const found = "'" + (await python()).replaceAll("'", "'\\''") + "'";
   return [
     await shell(),
     "-c",
-    "python3() { " + found + ' "$@"; }; export -f python3; ' + command,
+    // Git's sh reads \\ in an argument as \. Python already doubles any that precede a quote.
+    "python3() { " + found + ' "$@"; }; export -f python3; ' +
+    command.replace(/\\+(?![\\"]|$)/g, "$&$&"),
   ];
 }

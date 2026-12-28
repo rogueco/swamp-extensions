@@ -1,4 +1,4 @@
-import { absolute, realPath, shellCommand } from "./platform.ts";
+import { absolute, realPath, shellCommand, windows } from "./platform.ts";
 import { scanCommits, type ScanContext } from "./secret_scan.ts";
 import { destructiveChange } from "./content_safety.ts";
 import { skillsDir } from "./kit_paths.ts";
@@ -224,6 +224,27 @@ export const ExceptionRecord = z.object({
   reason: z.string().trim().min(10),
 }).strict();
 
+/** Changed files that can alter what a trusted check runs, so they need a controller approval. */
+export function runnerInputs(files: string[], commands: string[], onWindows = windows) {
+  // Windows ignores case and accepts either slash, so a command can name one script many ways.
+  const flags = onWindows ? "i" : "";
+  const fold = (s: string) => onWindows ? s.toLowerCase().replaceAll("\\", "/") : s;
+  const exact = [
+    /(^|\/)(?:Makefile|[Jj]ustfile|package\.json|deno\.jsonc?|gradlew(?:\.bat)?|\.github\/workflows\/.+)$/,
+    /^(?:scripts|tools)\//,
+  ].map((r) => new RegExp(r, flags));
+  const configs =
+    /(?:^|\/)(?:(?:vitest|vite|jest|eslint)\.(?:config|workspace|setup)(?:\.[\w-]+)*|(?:tsconfig|jsconfig)(?:\.[\w-]+)*\.json|pyproject\.toml|pytest\.ini|\.pytest\.ini|conftest\.py|tox\.ini|setup\.cfg|\.eslintrc(?:\.\w+)?|\.eslintignore|\.betterleaks(?:\.toml|ignore))$/i;
+  const script = new RegExp(
+    onWindows ? /\.(?:sh|py|bash|ps1|psm1|bat|cmd|js|ts|rb)$/ : /\.(?:sh|py|bash|ps1|js|ts|rb)$/,
+    flags,
+  );
+  return files.filter((p) =>
+    configs.test(p) || exact.some((r) => r.test(p)) ||
+    (script.test(p) && commands.some((c) => fold(c).includes(fold(p))))
+  );
+}
+
 export async function runGates(
   raw: z.input<typeof RunGatesInput>,
   ctx: ScanContext = {},
@@ -298,14 +319,7 @@ export async function runGates(
       g.command,
       ...(g.mutations ?? []).map((m) => m.command),
     ]);
-    const changed = hygiene.changedFiles.filter((p) =>
-      /(^|\/)(?:Makefile|[Jj]ustfile|package\.json|deno\.jsonc?|gradlew|\.github\/workflows\/.+)$/
-        .test(p) ||
-      /(?:^|\/)(?:(?:vitest|vite|jest|eslint)\.(?:config|workspace|setup)(?:\.[\w-]+)*|(?:tsconfig|jsconfig)(?:\.[\w-]+)*\.json|pyproject\.toml|pytest\.ini|\.pytest\.ini|conftest\.py|tox\.ini|setup\.cfg|\.eslintrc(?:\.\w+)?|\.eslintignore|\.betterleaks(?:\.toml|ignore))$/i
-        .test(p) ||
-      /^(?:scripts|tools)\//.test(p) ||
-      (/\.(?:sh|py|bash|ps1|js|ts|rb)$/.test(p) && commands.some((c) => c.includes(p)))
-    );
+    const changed = runnerInputs(hygiene.changedFiles, commands);
     if (changed.length) {
       const name = "factory/runner-approvals/" + commitSha + ".json";
       if (!(await git(ctx.repoDir, "ls-tree", "HEAD", "--", name)).trim()) {

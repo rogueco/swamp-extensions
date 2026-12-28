@@ -74,18 +74,29 @@ def join_job():
         raise ctypes.WinError(ctypes.get_last_error())
     return job  # The handle is not inheritable, so only this process keeps the job open.
 
+def in_checkout(path):
+    here = os.path.normcase(os.path.realpath(os.getcwd()))
+    for spelling in (os.path.abspath(path), os.path.realpath(path)):
+        try:
+            if os.path.commonpath([os.path.normcase(spelling), here]) == here:
+                return True
+        except ValueError:
+            pass  # Another drive.
+    return False
+
 def locate(name):
     if os.path.isabs(name):
-        return name
-    # Never search the working directory. It holds the change under test.
-    if os.path.basename(name) == name:
+        # cmd.exe would interpret prompt text passed to a .cmd or .bat launcher.
+        if name.lower().endswith(".exe"):
+            return name
+    elif os.path.basename(name) == name:
         for folder in os.environ.get("PATH", "").split(os.pathsep):
             folder = folder.strip('"')
             path = os.path.join(folder, name if name.lower().endswith(".exe") else name + ".exe")
-            if os.path.isabs(folder) and os.path.isfile(path):
+            # The working directory holds the change under test. Never take a tool from it.
+            if os.path.isabs(folder) and os.path.isfile(path) and not in_checkout(path):
                 return path
-    # cmd.exe would interpret prompt text passed to a .cmd or .bat launcher.
-    raise OSError("Cannot find " + name + ".exe on PATH. Install the native Windows executable.")
+    raise OSError("Cannot find a native .exe for " + name + " on PATH outside the checkout.")
 `;
 
 export const windowsSupervisor = windowsHelpers + String.raw`
@@ -131,7 +142,14 @@ export async function runCommand(binary: string, args: string[], cwd: string, op
       ...args,
     ],
     cwd,
-    env: stopByInput ? { ...env, FACTORY_STOP_ON_INPUT_CLOSE: "1" } : env,
+    env: windows
+      ? {
+        ...env,
+        // Without this, programs that the command starts by name can come from the checkout.
+        NoDefaultCurrentDirectoryInExePath: "1",
+        ...(stopByInput ? { FACTORY_STOP_ON_INPUT_CLOSE: "1" } : {}),
+      }
+      : env,
     clearEnv: options.clearEnv,
     stdin: stdin === undefined && !stopByInput ? "null" : "piped",
     stdout: "piped",

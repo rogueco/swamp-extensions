@@ -1,4 +1,4 @@
-import { realPath, slashes } from "./_lib/platform.ts";
+import { python, realPath, slashes } from "./_lib/platform.ts";
 import { ownerImageSection, Screenshots } from "./_lib/review_images.ts";
 import { bindReservation } from "./_lib/reservations.ts";
 import { scanText } from "./_lib/secret_scan.ts";
@@ -415,6 +415,7 @@ export const OrchestrationResolutionResource = z.object({
   reviewModel: z.string().optional(),
   diffBaseRef: z.string().optional(),
   formalPromptBlock: z.string().optional(),
+  formalBudgetCommand: z.string().optional(),
   requiredFormalPrompt: z.string().optional(),
   formalBudgetId: z.uuid().optional(),
   workItem: z.string(),
@@ -1066,8 +1067,11 @@ export const model = {
         const formalBudgetId = crypto.randomUUID();
         const base = args.kitBehaviorName ?? "factory-kit-delivery";
         const skills = args.kitSkillsDir ?? "skills";
-        const prefix = " Use python3 " + skills + "/formal-model/budget.py " + formalBudgetId +
-          " " + (args.formalBudgetSeconds ?? 1800) +
+        const quote = (path: string) => /\s/.test(path) ? '"' + path + '"' : path;
+        const formalBudgetCommand = quote(await python()) + " " +
+          quote(skills + "/formal-model/budget.py") + " " + formalBudgetId + " " +
+          (args.formalBudgetSeconds ?? 1800);
+        const prefix = " Use " + formalBudgetCommand +
           " -- COMMAND for every TLC invocation including helpers. Reserve time for final checks.";
         const requiredFormalPrompt = "Apply " + skills +
           "/formal-model/SKILL.md to the affected invariants and mutations. Preserve approved bounds." +
@@ -1107,6 +1111,7 @@ export const model = {
             : "Use ordinary tests. If you find ordering, database or sensitive boundary risks, apply the formal skill and update the verification plan." +
               prefix,
           requiredFormalPrompt,
+          formalBudgetCommand,
           workItem: args.workItem,
           ...resolved,
           formalBudgetId,

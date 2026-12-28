@@ -16,7 +16,7 @@ jobs:
           deno-version: "2.9.8"
       - run: python -I skills/setup-factory/betterleaks.py --install
       - run: deno ci
-      - run: deno task check && deno task test:windows
+      - run: deno task check && deno task setup:windows . && deno task test:windows
   verify:
     strategy:
       fail-fast: false

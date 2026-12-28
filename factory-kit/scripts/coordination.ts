@@ -68,14 +68,11 @@ const git = (cwd: string, ...args: string[]) =>
   output("git", ["--no-optional-locks", ...args], cwd);
 /** Reads `ps -axo pid=` or `tasklist /FO CSV /NH`. */
 export function processIds(table: string, csv = windows) {
-  const ids = csv
-    ? [...table.matchAll(/^"[^"]*","(\d+)"/gm)].map((row) => Number(row[1]))
-    : table.trim().split(/\s+/).map(Number);
-  // An unreadable table must not make every running delivery look abandoned.
-  if (!ids.length || !ids.every((id) => Number.isSafeInteger(id))) {
-    throw Error("Cannot read the process list");
-  }
-  return new Set(ids);
+  const row = csv ? /^"[^"]*","(\d+)","[^"]*","\d+","[^"]*"$/ : /^\s*(\d+)\s*$/;
+  const ids = table.split(/\r?\n/).filter(Boolean).map((line) => row.exec(line)?.[1]);
+  // A missing or partial table must not make a running delivery look abandoned.
+  if (!ids.length || !ids.every(Boolean)) throw Error("Cannot read the process list");
+  return new Set(ids.map(Number));
 }
 async function repoKey(path: string) {
   return await realPath(

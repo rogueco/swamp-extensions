@@ -79,6 +79,9 @@ def inventory(root):
         dirs[:] = sorted(
             d for d in dirs if d not in IGNORE and not d.startswith(".worktree")
         )
+        if os.name == "nt":
+            # Junctions are not symlinks, and older Pythons walk through them.
+            dirs[:] = [d for d in dirs if Path(directory, d).resolve() == Path(directory, d)]
         for name in files:
             path = Path(directory, name)
             if not path.is_symlink():

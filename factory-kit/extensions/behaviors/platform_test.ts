@@ -6,8 +6,19 @@ import {
   assertThrows,
 } from "@std/assert";
 import { runCommand, windowsHelpers } from "./_lib/process.ts";
-import { python, realPath, resolve, shellCommand, windows } from "./_lib/platform.ts";
+import {
+  absolute,
+  findPython,
+  python,
+  realPath,
+  resolve,
+  shellCommand,
+  windows,
+} from "./_lib/platform.ts";
+import { runnerInputs } from "./_lib/gate_runner.ts";
+import { targetFor } from "./_lib/verification_plan.ts";
 import { processIds } from "../../scripts/coordination.ts";
+import { installed } from "../../scripts/setup.ts";
 
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 async function scratch(test: (dir: string) => Promise<void>) {
@@ -33,8 +44,16 @@ Deno.test("process tables are read exactly and an unreadable one stops recovery"
     ),
     new Set([0, 4120]),
   );
+  const row = '"a.exe","4120","Console","1","9,123 K"\r\n';
   for (
-    const [table, csv] of [["", true], ["INFO: No tasks are running.", true], ["PID\n1", false]]
+    const [table, csv] of [
+      ["", true],
+      ["INFO: No tasks are running.", true],
+      [row + '"b.exe","41', true],
+      [row + "ERROR: truncated", true],
+      ["", false],
+      ["PID\n1", false],
+    ]
   ) {
     assertThrows(() => processIds(table as string, csv as boolean), Error, "process list");
   }
@@ -62,6 +81,24 @@ Deno.test("commands keep their status, output and errors, and a missing tool rep
     assertEquals((await runCommand("no-such-factory-tool", [], dir)).code, 127);
   }));
 
+Deno.test("a check reaches the shell with its exact text", () =>
+  scratch(async (dir) => {
+    const [sh, ...args] = await shellCommand(
+      String.raw`printf '%s|' 'a\\b' 'a\b' "c\"d" 'e\\"f' '\' '$x *' "$((1+1))" 'é' '/t:Build'`,
+    );
+    const out = await runCommand(sh, args, dir);
+    assertEquals(
+      text(out.stdout),
+      String.raw`a\\b|a\b|c"d|e\\"f|\|$x *|2|é|/t:Build|`,
+      text(out.stderr),
+    );
+    // A nested script finds the same interpreter.
+    await Deno.writeTextFile(dir + "/nested.sh", "#!/bin/sh\npython3 -c 'print(42)'\n");
+    const [nested, ...rest] = await shellCommand("sh nested.sh && bash nested.sh");
+    const inner = await runCommand(nested, rest, dir);
+    assertEquals(text(inner.stdout).trim().split(/\s+/), ["42", "42"], text(inner.stderr));
+  }));
+
 Deno.test("a formal check that finishes reports its own status", () =>
   scratch(async (dir) => {
     assert((await runCommand("git", ["init", "-q"], dir)).success);
@@ -78,12 +115,45 @@ Deno.test("a formal check that finishes reports its own status", () =>
     }
   }));
 
+// A background descendant writes to a file until something ends it.
+const beating = "while :; do echo x >> beat; sleep .1; done & wait";
+const beats = (dir: string) => Deno.stat(dir + "/beat").then((f) => f.size, () => 0);
+async function started(dir: string) {
+  const deadline = Date.now() + 30_000;
+  while (await beats(dir) < 4) {
+    assert(Date.now() < deadline, "The command did not start");
+    await new Promise((done) => setTimeout(done, 50));
+  }
+}
+async function stopped(dir: string) {
+  const size = await beats(dir);
+  await new Promise((done) => setTimeout(done, 2000));
+  assertEquals(await beats(dir), size, "A descendant is still running");
+}
+
+Deno.test("a timeout or cancellation ends every descendant of a running command", () =>
+  scratch(async (dir) => {
+    const controller = new AbortController();
+    const [sh, ...args] = await shellCommand(beating);
+    const pending = runCommand(sh, args, dir, { signal: controller.signal });
+    pending.catch(() => {});
+    await started(dir);
+    const begun = Date.now();
+    controller.abort();
+    await assertRejects(() => pending);
+    assert(Date.now() - begun < 10_000);
+    await stopped(dir);
+    await Deno.remove(dir + "/beat");
+    assertEquals((await runCommand(sh, args, dir, { timeoutSeconds: 5 })).code, 124);
+    assert(await beats(dir) > 0);
+    await stopped(dir);
+  }));
+
 Deno.test("cancelling a formal check stops it and records the interruption", () =>
   scratch(async (dir) => {
     const git = await runCommand("git", ["init", "-q"], dir);
     assert(git.success, text(git.stderr));
     const id = crypto.randomUUID();
-    const ledger = dir + "/.git/factory-formal-" + id + ".json";
     const controller = new AbortController();
     const pending = runCommand(
       "python3",
@@ -92,23 +162,65 @@ Deno.test("cancelling a formal check stops it and records the interruption", () 
         id,
         "60",
         "--",
-        ...await shellCommand("touch started; sleep 50; touch finished"),
+        ...await shellCommand(beating),
       ],
       dir,
       { budgeted: true, signal: controller.signal, env: { FACTORY_BUDGET_SCOPE: "worktree" } },
     );
     pending.catch(() => {});
-    const deadline = Date.now() + 20_000;
-    while (Date.now() < deadline) {
-      if (await Deno.stat(dir + "/started").then(() => true, () => false)) break;
-      await new Promise((done) => setTimeout(done, 50));
-    }
+    await started(dir);
+    const begun = Date.now();
     controller.abort();
     await assertRejects(() => pending);
-    const state = JSON.parse(await Deno.readTextFile(ledger));
+    assert(Date.now() - begun < 10_000);
+    const state = JSON.parse(await Deno.readTextFile(dir + "/.git/factory-formal-" + id + ".json"));
     assertEquals([state.running, state.attempts, state.timeouts], [false, 1, 0]);
-    assertEquals(await Deno.stat(dir + "/finished").then(() => true, () => false), false);
+    await stopped(dir);
   }));
+
+Deno.test("an absolute Windows path names its drive or share", () => {
+  for (
+    const path of ["C:/kit/budget.py", "c:\\kit\\budget.py", "\\\\server\\kit", "//server/kit"]
+  ) {
+    assertEquals(absolute(path, true), true, path);
+  }
+  for (const path of ["/kit/budget.py", "\\kit\\budget.py", "C:kit", "kit", "///kit", ""]) {
+    assertEquals(absolute(path, true), false, path);
+  }
+  if (!windows) assertEquals([absolute("/kit"), absolute("C:/kit")], [true, false]);
+});
+
+Deno.test("Windows approval covers a runner script however the command spells it", () => {
+  const files = [
+    "Scripts/Check.sh",
+    "ci/Run.PS1",
+    "ci/verify.cmd",
+    "app/gradlew.bat",
+    "Makefile",
+    "src/app.ts",
+  ];
+  const commands = ["bash scripts/check.sh", "pwsh CI\\run.ps1", "ci/Verify.cmd"];
+  assertEquals(runnerInputs(files, commands, true), files.slice(0, 5));
+  assertEquals(runnerInputs(files, commands, false), ["app/gradlew.bat", "Makefile"]);
+  assertEquals(runnerInputs(["ci/run.sh", "scripts/a"], ["sh ci/run.sh"], false).length, 2);
+});
+
+Deno.test("Windows keeps a repository's registered checks when the folder case differs", () =>
+  scratch(async (dir) => {
+    await Deno.writeTextFile(
+      dir + "/verification-registry.json",
+      JSON.stringify({ targets: [{ repositories: ["orders-api"], ci: "go-race" }] }),
+    );
+    assertEquals((await targetFor(dir, "/repos/Orders-API", true))?.ci, "go-race");
+    assertEquals(await targetFor(dir, "/repos/Orders-API", false), undefined);
+  }));
+
+Deno.test("interpreter discovery moves past a candidate that cannot run", async () => {
+  assert(
+    (await Deno.stat(await findPython(["no-such-python", "git", "python3", "python"]))).isFile,
+  );
+  await assertRejects(() => findPython(["no-such-python", "git"]), Error, "Install Python 3.10");
+});
 
 Deno.test({
   name: "Windows ignores programs planted in the checkout",
@@ -116,8 +228,40 @@ Deno.test({
   fn: () =>
     scratch(async (dir) => {
       await Deno.copyFile(Deno.env.get("SYSTEMROOT") + "/System32/whoami.exe", dir + "/git.exe");
-      const out = await runCommand("git", ["--version"], dir);
-      assertStringIncludes(text(out.stdout), "git version");
+      const version = async (binary: string, args: string[], options = {}) => {
+        const out = await runCommand(binary, args, dir, options);
+        assertStringIncludes(text(out.stdout), "git version", text(out.stderr));
+      };
+      await version("git", ["--version"]);
+      // A helper or a check that starts Git by name must not get the planted one either.
+      const nested = "import subprocess; subprocess.run(['git', '--version'])";
+      await version("python3", ["-I", "-c", nested]);
+      const [sh, ...args] = await shellCommand("git --version");
+      await version(sh, args);
+      assert((await new Deno.Command("git", { args: ["init", "-q"], cwd: dir }).output()).success);
+      await version("python3", [
+        await realPath("skills/formal-model/budget.py"),
+        crypto.randomUUID(),
+        "60",
+        "--",
+        "python3",
+        "-I",
+        "-c",
+        nested,
+      ], { budgeted: true, env: { FACTORY_BUDGET_SCOPE: "worktree" } });
+      // Git's bash runs the script, not the WSL launcher in System32.
+      await version("python3", [
+        await realPath("skills/formal-model/budget.py"),
+        crypto.randomUUID(),
+        "60",
+        "--",
+        "bash",
+        "-c",
+        "git --version; uname -s | grep -q MINGW",
+      ], { budgeted: true, env: { FACTORY_BUDGET_SCOPE: "worktree" } });
+      // A PATH folder inside the checkout is no more trustworthy than the checkout.
+      const out = await runCommand("git", ["--version"], dir, { env: { PATH: dir } });
+      assertEquals(out.code, 127);
     }),
 });
 
@@ -127,9 +271,14 @@ Deno.test({
   fn: () =>
     scratch(async (dir) => {
       await Deno.writeTextFile(dir + "/reviewer.cmd", "@echo ran\r\n");
-      const out = await runCommand("reviewer", ["a & b"], dir, { env: { PATH: dir } });
-      assertEquals([out.code, text(out.stdout)], [127, ""]);
-      assertStringIncludes(text(out.stderr), "native Windows executable");
+      await Deno.mkdir(dir + "/work");
+      for (
+        const name of ["reviewer", "reviewer.cmd", dir + "/reviewer.cmd", dir + "/reviewer.CMD"]
+      ) {
+        const out = await runCommand(name, ["a & b"], dir + "/work", { env: { PATH: dir } });
+        assertEquals([out.code, text(out.stdout)], [127, ""]);
+        assertStringIncludes(text(out.stderr), "native .exe");
+      }
     }),
 });
 
@@ -141,4 +290,39 @@ Deno.test({
     assertEquals(path.includes("\\"), false);
     assert((await Deno.stat(path)).isFile);
   },
+});
+
+Deno.test({
+  name: "Windows readiness treats a Store placeholder as missing",
+  ignore: !windows,
+  fn: async () => {
+    const aliases = Deno.env.get("LOCALAPPDATA") + "\\Microsoft\\WindowsApps";
+    assertEquals(await installed("python", aliases, "."), false);
+    assertEquals(await installed("git", Deno.env.get("PATH")!, "."), true);
+  },
+});
+
+Deno.test({
+  name: "Windows recovery reads the live process table",
+  ignore: !windows,
+  fn: async () => {
+    const out = await new Deno.Command("tasklist", { args: ["/FO", "CSV", "/NH"] }).output();
+    const live = processIds(text(out.stdout));
+    assert(live.has(Deno.pid) && live.size > 10);
+  },
+});
+
+Deno.test({
+  name: "Windows discovery stays out of a junction that leaves the repository",
+  ignore: !windows,
+  fn: () =>
+    scratch(async (dir) => {
+      await Deno.mkdir(dir + "/repo");
+      await Deno.mkdir(dir + "/other");
+      await Deno.writeTextFile(dir + "/other/go.mod", "module other\n");
+      await Deno.symlink(dir + "/other", dir + "/repo/linked", { type: "junction" });
+      const discover = await realPath("skills/learn-repo/discover.py");
+      const out = await runCommand("python3", ["-I", "-B", discover, dir + "/repo"], dir);
+      assertEquals(JSON.parse(text(out.stdout)).scopes, []);
+    }),
 });

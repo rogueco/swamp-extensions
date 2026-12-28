@@ -27,7 +27,9 @@ agent CLI you use. The kit finds Git's `sh.exe` and the real Python itself. It i
 the Microsoft Store placeholder for `python3`. It never starts `.cmd` or `.bat`
 launchers, or programs found in the checkout.
 
-In PowerShell, use `python` for `python3` in this guide and allow each Python name:
+In PowerShell, use `python` for `python3` in this guide. Where a command allows
+`python3`, allow `python3,python,py`. Quote every option that contains a comma. If only `py` works on your
+machine, also allow the path that `py -c "import sys; print(sys.executable)"` prints:
 
 ```powershell
 $env:PATH = "$HOME\.swamp\deno;$env:PATH"
@@ -37,13 +39,17 @@ python -I "$skills/setup-factory/betterleaks.py" --install
 deno run --allow-read "--allow-run=python3,python,py" "$kit/scripts/setup.ts" ../my-app
 ```
 
+- From source, use the `setup:windows`, `doctor:windows` and `coordinate:windows` tasks.
 - Checks run in Git's `sh`. Write paths with `/` and MSBuild switches as `-t:Build`,
-  because `sh` rewrites arguments that start with `/`.
+  because `sh` rewrites arguments that start with `/`. Call `python3` directly in a
+  check. Behind another program, such as `env` or `timeout`, name `python` instead.
 - A timeout or cancellation ends the whole command at once. Checks get no time to
   clean up, so have them recover from an earlier interrupted run.
 - Private file modes do not exist on Windows. Keep the controller in a folder that
   only your account can read.
-- The `factory` command, source sync, improvement schedule and iOS runners need
+- [Recovery](development.md#recover-a-local-reservation) reads processes with
+  `tasklist`. Allow that in place of `/bin/ps`.
+- The `factory` command, source sync, Factory Improvement and iOS runners need
   macOS or Linux. Static analysis profiles are only tested there.
 
 ## 2. Inspect the application and choose checks
