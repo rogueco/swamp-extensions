@@ -57,9 +57,11 @@ including repairs, renames and deletions. Apply this rule even on tickets withou
    a new counterexample crosses the proposed boundary. Explain exclusions and residual gaps.
 5. Split the single delivery allowance across configurations, retries and mutations.
    Reserve enough time for the final machine checks, including each required mutation.
-   Use the supplied `python3 …/formal-model/budget.py UUID SECONDS -- COMMAND`
+   Use the supplied `… formal-model/budget.py UUID SECONDS -- COMMAND`
    prefix for every exploratory TLC command in this worktree. Give helpers the same
    prefix. Run one foreground check at a time, preserving existing shorter limits.
+   On Windows start a script through its shell, as in `-- bash scripts/check.sh`. In
+   PowerShell put `&` before a quoted program.
    Create TLC state under the inherited temporary directory using `mktemp -d "$TMPDIR/tlc.XXXXXX"`
    or Python's `TemporaryDirectory`. Set `-metadir` there. Record the verdict
    and any counterexample outside scratch before the command exits.

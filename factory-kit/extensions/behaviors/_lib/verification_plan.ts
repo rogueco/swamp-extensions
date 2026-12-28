@@ -1,3 +1,4 @@
+import { slashes, windows } from "./platform.ts";
 import { z } from "npm:zod@4.3.6";
 import { InvariantName } from "./gates.ts";
 import type { GateCommand } from "./gate_runner.ts";
@@ -94,7 +95,11 @@ const Target = z.object({
   ).optional(),
 }).strict();
 export const Registry = z.object({ targets: z.array(Target) }).strict();
-export async function targetFor(skills: string | undefined, source: string | undefined) {
+export async function targetFor(
+  skills: string | undefined,
+  source: string | undefined,
+  onWindows = windows,
+) {
   if (!skills || !source) return;
   let raw;
   try {
@@ -103,10 +108,12 @@ export async function targetFor(skills: string | undefined, source: string | und
     if (e instanceof Deno.errors.NotFound) return;
     throw e;
   }
-  const repo = source.replace(/\/+$/, "").split("/").pop()!.replace(/\.git$/, "");
-  const targets = Registry.parse(JSON.parse(raw)).targets.filter((t) =>
-    t.repositories.includes(repo)
-  );
+  const repo = slashes(source).replace(/\/+$/, "").split("/").pop()!
+    .replace(onWindows ? /\.git$/i : /\.git$/, "");
+  // Windows opens Orders-API and orders-api alike, so either must keep its checks.
+  const same = (name: string) =>
+    onWindows ? name.toLowerCase() === repo.toLowerCase() : name === repo;
+  const targets = Registry.parse(JSON.parse(raw)).targets.filter((t) => t.repositories.some(same));
   if (targets.length > 1) throw Error("Ambiguous verification profile for " + repo);
   const target = targets[0];
   if (target?.ci === "cargo" && !target.extraGates) {
@@ -190,9 +197,9 @@ export function staticGate(
 }
 
 export function staticSummary(stdout: string, stderr: string, success: boolean) {
-  const rows = stdout.split("\n").filter((s) => /^(?:block|advise) /.test(s))
+  const rows = stdout.split(/\r?\n/).filter((s) => /^(?:block|advise) /.test(s))
     .sort((a, b) => Number(b.startsWith("block ")) - Number(a.startsWith("block ")));
-  const unavailable = stderr.split("\n").filter((s) => /^[-\w]+ unavailable in /.test(s))
+  const unavailable = stderr.split(/\r?\n/).filter((s) => /^[-\w]+ unavailable in /.test(s))
     .map((line) => line.split(":")[0]);
   return [...rows, ...unavailable].join(" · ").replace(/[|`<>]/g, "").slice(0, 400) ||
     (success ? "Static checks complete" : "Static analysis failed. Check the profile and tools.");

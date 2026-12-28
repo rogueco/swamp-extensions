@@ -667,6 +667,8 @@ deno run --allow-read --allow-write --allow-run=swamp,git "$kit/scripts/coordina
 deno run --allow-read --allow-write --allow-run=swamp,git,/bin/ps "$kit/scripts/coordination.ts" recover "$RESERVATION_ID" --confirm-stopped
 ```
 
+On Windows, allow `tasklist` in place of `/bin/ps` and quote the option.
+
 An interrupted resume clears only its stale resume flag. Inspect the recorded
 decision before resuming. Never signal twice. A launch with no run history can
 release its reservation when no deliveries or waits are active. A matching

@@ -1,3 +1,4 @@
+import { absolute, realPath, shellCommand, windows } from "./platform.ts";
 import { scanCommits, type ScanContext } from "./secret_scan.ts";
 import { destructiveChange } from "./content_safety.ts";
 import { skillsDir } from "./kit_paths.ts";
@@ -67,12 +68,12 @@ export const RunGatesInput = z.object({
   securityEnabled: z.boolean().default(true),
   engineeringEnabled: z.boolean().default(true),
   availableProviders: z.array(z.string()).optional(),
-  kitSkillsDir: z.string().startsWith("/").optional(),
+  kitSkillsDir: z.string().refine(absolute, "Use an absolute path").optional(),
   sourcePath: z.string().optional(),
   formalPlan: z.string().default("[]"),
   formalBudgetSeconds: z.number().int().min(1).max(86400).default(1800),
   formalBudgetId: z.uuid().optional(),
-  formalBudgetScript: z.string().startsWith("/").optional(),
+  formalBudgetScript: z.string().refine(absolute, "Use an absolute path").optional(),
   testMatrix: z.string().default(""),
   gates: z.array(GateCommand).default([]),
   verifyCommand: z.string().default(""),
@@ -205,14 +206,14 @@ function canRetryExit(code: number | null) {
 
 export async function evidenceStore(cwd: string, controller?: string) {
   if (!controller) return;
-  const root = await Deno.realPath(controller);
-  const candidate = await Deno.realPath(cwd);
+  const root = await realPath(controller);
+  const candidate = await realPath(cwd);
   if (root === candidate || root.startsWith(candidate + "/")) {
     throw Error("Verification requires an independent controller");
   }
   const dir = root + "/.swamp/factory-evidence";
   await Deno.mkdir(dir, { recursive: true, mode: 0o700 });
-  if (await Deno.realPath(dir) !== dir) throw Error("Refusing redirected evidence storage");
+  if (await realPath(dir) !== dir) throw Error("Refusing redirected evidence storage");
   return dir;
 }
 
@@ -222,6 +223,39 @@ export const ExceptionRecord = z.object({
   owner: z.string().trim().min(1),
   reason: z.string().trim().min(10),
 }).strict();
+
+/** Changed files that can alter what a trusted check runs, so they need a controller approval. */
+export function runnerInputs(files: string[], commands: string[], onWindows = windows) {
+  const configs =
+    /(?:^|\/)(?:(?:vitest|vite|jest|eslint)\.(?:config|workspace|setup)(?:\.[\w-]+)*|(?:tsconfig|jsconfig)(?:\.[\w-]+)*\.json|pyproject\.toml|pytest\.ini|\.pytest\.ini|conftest\.py|tox\.ini|setup\.cfg|\.eslintrc(?:\.\w+)?|\.eslintignore|\.betterleaks(?:\.toml|ignore))$/i;
+  const runner =
+    /(^|\/)(?:Makefile|[Jj]ustfile|package\.json|deno\.jsonc?|gradlew|\.github\/workflows\/.+)$/;
+  const folder = /^(?:scripts|tools)\//;
+  const script = /\.(?:sh|py|bash|ps1|js|ts|rb)$/;
+  if (!onWindows) {
+    return files.filter((p) =>
+      configs.test(p) || runner.test(p) || folder.test(p) ||
+      (script.test(p) && commands.some((c) => c.includes(p)))
+    );
+  }
+  // Windows ignores case, accepts either slash and lets cmd and PowerShell omit an extension.
+  const fold = (s: string) => s.toLowerCase().replace(/[\\/]+(?:\.[\\/]+)*/g, "/");
+  const native = /\.(?:ps1|psm1|bat|cmd)$/;
+  const texts = commands.map(fold);
+  // cmd and PowerShell find ci/verify.cmd from "verify", also after changing folder.
+  const words = new Set(
+    texts.filter((c) => /\b(?:cmd|pwsh|powershell)\b/.test(c)).flatMap((c) => c.split(/[^\w.-]+/)),
+  );
+  return files.filter((original) => {
+    const p = fold(original);
+    const base = p.slice(p.lastIndexOf("/") + 1);
+    return configs.test(p) || runner.test(p) || folder.test(p) ||
+      /(^|\/)(?:makefile|gradlew\.bat)$/.test(p) ||
+      (script.test(p) && texts.some((c) => c.includes(p))) ||
+      (native.test(p) &&
+        (texts.some((c) => c.includes(base)) || words.has(base.replace(native, ""))));
+  });
+}
 
 export async function runGates(
   raw: z.input<typeof RunGatesInput>,
@@ -257,9 +291,9 @@ export async function runGates(
   await scanCommits(cwd, base, commitSha, ctx, input.workItem, phase);
   const store = await evidenceStore(cwd, ctx.repoDir);
   if (store && ctx.repoDir) {
-    const root = await Deno.realPath(ctx.repoDir);
+    const root = await realPath(ctx.repoDir);
     const trusted = await skillsDir(root);
-    if (input.kitSkillsDir && await Deno.realPath(input.kitSkillsDir) !== trusted) {
+    if (input.kitSkillsDir && await realPath(input.kitSkillsDir) !== trusted) {
       throw Error("Untrusted verification skills");
     }
     const script = trusted + "/formal-model/budget.py";
@@ -269,7 +303,7 @@ export async function runGates(
     input.formalBudgetScript = script;
     input.kitSkillsDir = trusted;
   }
-  const policy = ctx.repoDir ? (await Deno.realPath(ctx.repoDir)) + "/skills" : input.kitSkillsDir;
+  const policy = ctx.repoDir ? (await realPath(ctx.repoDir)) + "/skills" : input.kitSkillsDir;
   const target = await targetFor(policy, input.sourcePath);
   alignCI(gates, target?.ci, target?.extraGates);
   const matrix = expandMatrix(gates, target, input.testMatrix);
@@ -297,14 +331,7 @@ export async function runGates(
       g.command,
       ...(g.mutations ?? []).map((m) => m.command),
     ]);
-    const changed = hygiene.changedFiles.filter((p) =>
-      /(^|\/)(?:Makefile|[Jj]ustfile|package\.json|deno\.jsonc?|gradlew|\.github\/workflows\/.+)$/
-        .test(p) ||
-      /(?:^|\/)(?:(?:vitest|vite|jest|eslint)\.(?:config|workspace|setup)(?:\.[\w-]+)*|(?:tsconfig|jsconfig)(?:\.[\w-]+)*\.json|pyproject\.toml|pytest\.ini|\.pytest\.ini|conftest\.py|tox\.ini|setup\.cfg|\.eslintrc(?:\.\w+)?|\.eslintignore|\.betterleaks(?:\.toml|ignore))$/i
-        .test(p) ||
-      /^(?:scripts|tools)\//.test(p) ||
-      (/\.(?:sh|py|bash|ps1|js|ts|rb)$/.test(p) && commands.some((c) => c.includes(p)))
-    );
+    const changed = runnerInputs(hygiene.changedFiles, commands);
     if (changed.length) {
       const name = "factory/runner-approvals/" + commitSha + ".json";
       if (!(await git(ctx.repoDir, "ls-tree", "HEAD", "--", name)).trim()) {
@@ -479,19 +506,19 @@ export async function runGates(
   }
   async function execute(command: string, formal = false, timeoutSeconds = 1800) {
     const started = Date.now();
+    const [sh, ...shArgs] = await shellCommand(command);
     const out = await runCommand(
-      formal ? "python3" : "sh",
+      formal ? "python3" : sh,
       formal
         ? [
           input.formalBudgetScript ?? Deno.cwd() + "/skills/formal-model/budget.py",
           budgetId,
           String(input.formalBudgetSeconds),
           "--",
-          "sh",
-          "-c",
-          command,
+          sh,
+          ...shArgs,
         ]
-        : ["-c", command],
+        : shArgs,
       cwd,
       {
         signal: ctx.signal,

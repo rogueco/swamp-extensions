@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { resolve, slashes } from "./platform.ts";
 import { destructiveChange } from "./content_safety.ts";
 import { z } from "npm:zod@4.3.6";
 
@@ -189,7 +189,7 @@ export function manualRepository(
   target: { sourcePath?: string; sourceRemote?: string; sourceBase?: string },
 ) {
   const matches = targets.filter((t) =>
-    t.repoPath && resolve(root, t.repoPath) === target.sourcePath &&
+    t.repoPath && resolve(root, t.repoPath) === slashes(target.sourcePath ?? "") &&
     (t.sourceRemote ?? "origin") === (target.sourceRemote ?? "origin") &&
     (t.baseBranch ?? "main") === (target.sourceBase ?? "main")
   );

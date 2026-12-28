@@ -1,3 +1,4 @@
+import { realPath } from "./_lib/platform.ts";
 import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from "@std/assert";
 import { callAgyCli, parseClaudeReview, reviewCliDeps } from "./_lib/gemini_client.ts";
 import {
@@ -82,7 +83,7 @@ async function ticket(
   use: (workingDir: string, git: (...args: string[]) => Promise<string>) => Promise<void>,
   files: Record<string, string | Uint8Array> = { "file.txt": "changed\n" },
 ) {
-  const workingDir = await Deno.realPath(await Deno.makeTempDir());
+  const workingDir = await realPath(await Deno.makeTempDir());
   const git = async (...args: string[]) => {
     const options = ["user.email=t@example.invalid", "user.name=T", "commit.gpgSign=false"];
     const out = await new Deno.Command("git", {
@@ -414,7 +415,7 @@ async function pinned(
   use: (snapshot: Snapshot, repoDir: string, workingDir: string) => Promise<void>,
   options: { outsideReview?: boolean; files?: Record<string, string | Uint8Array> } = {},
 ) {
-  const repoDir = await Deno.realPath(await Deno.makeTempDir());
+  const repoDir = await realPath(await Deno.makeTempDir());
   try {
     await ticket(async (workingDir, git) => {
       const snapshot = await prepareReview({

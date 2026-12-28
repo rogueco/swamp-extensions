@@ -1,3 +1,4 @@
+import { python, windows } from "../extensions/behaviors/_lib/platform.ts";
 import { assertEquals, assertRejects, assertThrows } from "@std/assert";
 import {
   allocate,
@@ -115,10 +116,12 @@ Deno.test("new launches and Python maintenance serialize on the same controller 
   try {
     Deno.chdir(dir);
     await Deno.mkdir(".swamp");
-    const command = new Deno.Command("python3", {
+    const command = new Deno.Command(await python(), {
       args: [
         "-c",
-        "import fcntl; f=open('.swamp/factory-sync.lock','a'); fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)",
+        windows
+          ? "import msvcrt; f=open('.swamp/factory-sync.lock','a'); f.seek(0); msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)"
+          : "import fcntl; f=open('.swamp/factory-sync.lock','a'); fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)",
       ],
       stdout: "null",
       stderr: "null",

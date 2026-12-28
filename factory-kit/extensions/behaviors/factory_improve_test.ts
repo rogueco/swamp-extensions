@@ -1,9 +1,10 @@
+import { realPath } from "./_lib/platform.ts";
 import { assertEquals, assertRejects } from "@std/assert";
 import { model } from "./factory_improve.ts";
 import { skillsDir } from "./_lib/kit_paths.ts";
 
 async function fixture(fn: (root: string, script: string) => Promise<void>) {
-  const root = await Deno.realPath(await Deno.makeTempDir());
+  const root = await realPath(await Deno.makeTempDir());
   try {
     const skills = root + "/.agents/skills";
     await Deno.mkdir(skills + "/formal-model", { recursive: true });

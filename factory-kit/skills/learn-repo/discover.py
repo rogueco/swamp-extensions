@@ -3,7 +3,7 @@
 import argparse
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import runpy
 
@@ -79,10 +79,14 @@ def inventory(root):
         dirs[:] = sorted(
             d for d in dirs if d not in IGNORE and not d.startswith(".worktree")
         )
+        if os.name == "nt":
+            # Junctions are not symlinks, and older Pythons walk through them.
+            dirs[:] = [d for d in dirs if Path(directory, d).resolve() == Path(directory, d)]
         for name in files:
             path = Path(directory, name)
             if not path.is_symlink():
-                paths.append(path.relative_to(root))
+                # Reports, CI matching and profiles use / on every system.
+                paths.append(PurePosixPath(path.relative_to(root).as_posix()))
     return sorted(paths)
 
 

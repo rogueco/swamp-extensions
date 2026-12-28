@@ -1,7 +1,7 @@
 import { deliveryName, launchDelivery, locked } from "./coordination.ts";
 import { parse } from "jsr:@std/yaml@1.0.5";
 import { z } from "npm:zod@4.3.6";
-import { resolve } from "node:path";
+import { realPath, resolve } from "../extensions/behaviors/_lib/platform.ts";
 import { deliveryInputs, Profile, Ticket } from "./factory.ts";
 import { claim, openDb } from "./orchestrate.ts";
 import { parseRolloutManifest } from "../extensions/behaviors/_lib/rollout.ts";
@@ -354,10 +354,10 @@ export async function restartInputs(
   const git = (cwd: string, ...args: string[]) =>
     readLocal("git", ["--no-optional-locks", ...args], cwd);
   const common = async (cwd: string) =>
-    await Deno.realPath(await git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"));
+    await realPath(await git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"));
   if (
-    await Deno.realPath(tree) !== tree ||
-    await Deno.realPath(await git(tree, "rev-parse", "--show-toplevel")) !== tree ||
+    await realPath(tree) !== tree ||
+    await realPath(await git(tree, "rev-parse", "--show-toplevel")) !== tree ||
     await common(tree) !== await common(inputs.sourcePath) ||
     await git(tree, "symbolic-ref", "--short", "HEAD") !== "factory/" + inputs.workItem ||
     await git(tree, "rev-parse", "HEAD") !== restartHead ||
@@ -397,7 +397,7 @@ async function main() {
       "Usage: deno task squeeze KEY BRIEF.json [--target NAME] [--lane MODE] [--check | --run]",
     );
   }
-  const root = await Deno.realPath(".");
+  const root = await realPath(".");
   const raw = parse(await Deno.readTextFile("factory-kit.yaml"));
   const { profile, selected, inputs } = await prepare(
     root,
@@ -443,7 +443,7 @@ async function main() {
     ]
   ) {
     try {
-      if (await Deno.realPath(folder) !== folder) throw Error("Redirected work root");
+      if (await realPath(folder) !== folder) throw Error("Redirected work root");
     } catch (e) {
       if (!(e instanceof Deno.errors.NotFound)) throw e;
     }
@@ -470,7 +470,7 @@ async function main() {
       if (restart) await restartInputs(inputs, options, history, maxRestarts);
       else await absent(resolve(base, inputs.workItem));
       await Deno.mkdir(base, { recursive: true, mode: 0o700 });
-      if (await Deno.realPath(base) !== base) throw Error("Redirected work root");
+      if (await realPath(base) !== base) throw Error("Redirected work root");
       if (plan && nodes.length) {
         const { manifest } = plan;
         const db = openDb(".swamp/sdlc-telemetry.sqlite");

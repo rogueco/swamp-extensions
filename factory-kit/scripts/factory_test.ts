@@ -1,3 +1,4 @@
+import { resolve } from "../extensions/behaviors/_lib/platform.ts";
 import { parse } from "jsr:@std/yaml@1.0.5";
 import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { deliveryInputs } from "./factory.ts";
@@ -14,7 +15,7 @@ const ticket = {
 Deno.test("launcher binds local gates, blocks ticket command injection and unsupported controls", async () => {
   const example = parse(read("profile.example.yaml")) as Record<string, unknown>;
   const inputs = await deliveryInputs("/controller", example, "api", ticket);
-  assertEquals(inputs.sourcePath, "/example-api");
+  assertEquals(inputs.sourcePath, resolve("/example-api"));
   const second = await deliveryInputs("/another", example, "api", ticket);
   assertEquals(second.sourcePath, inputs.sourcePath);
   assertEquals(second.worktreeRoot === inputs.worktreeRoot, false);

@@ -20,6 +20,41 @@ For a source installation use `kit=.` and `skills=skills` instead. Run all
 commands from the controller root. Swamp's default [local datastore](storage.md)
 needs no extra setup.
 
+### Windows controllers
+
+Install Git for Windows, Python 3.10 or later and the native `.exe` release of each
+agent CLI you use. The kit finds Git's `sh.exe` and the real Python itself. It ignores
+the Microsoft Store placeholder for `python3`. It never starts `.cmd` or `.bat`
+launchers, or programs found in the checkout. Keep folders inside a checkout off your
+`PATH`.
+
+In PowerShell, use `python` for `python3` in this guide. Where a command allows
+`python3`, allow `python3,python,py`. Quote every option that contains a comma. If only `py` works on your
+machine, also allow the path that `py -c "import sys; print(sys.executable)"` prints:
+
+```powershell
+$env:PATH = "$HOME\.swamp\deno;$env:PATH"
+$kit = ".swamp/pulled-extensions/@rogueco/factory-kit/files"
+$skills = ".agents/skills"
+python -I "$skills/setup-factory/betterleaks.py" --install
+deno run --allow-read "--allow-run=python3,python,py" "$kit/scripts/setup.ts" ../my-app
+```
+
+- From source, use the `setup:windows`, `doctor:windows` and `coordinate:windows` tasks.
+- Checks run in Git's `sh`. Write paths with `/` and MSBuild switches as `-t:Build`,
+  because `sh` rewrites arguments that start with `/`. Call `python3` directly in a
+  check. Behind another program, such as `env` or `timeout`, name `python` instead.
+- Name a batch file with its folder, as in `cmd //c '.\build.cmd'`. A bare `build.cmd`
+  is not found, because checks never search the checkout for programs.
+- A timeout or cancellation ends the whole command at once. Checks get no time to
+  clean up, so have them recover from an earlier interrupted run.
+- Private file modes do not exist on Windows. Keep the controller in a folder that
+  only your account can read.
+- [Recovery](development.md#recover-a-local-reservation) reads processes with
+  `tasklist`. Allow that in place of `/bin/ps`.
+- The `factory` command, source sync, Factory Improvement and iOS runners need
+  macOS or Linux. Static analysis profiles are only tested there.
+
 ## 2. Inspect the application and choose checks
 
 ```sh

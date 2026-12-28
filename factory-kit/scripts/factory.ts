@@ -4,7 +4,7 @@ import { Scope } from "../extensions/behaviors/_lib/reservations.ts";
 import { launchDelivery } from "./coordination.ts";
 import { skillsDir } from "../extensions/behaviors/_lib/kit_paths.ts";
 import { parse } from "jsr:@std/yaml@1.0.5";
-import { resolve } from "node:path";
+import { realPath, resolve } from "../extensions/behaviors/_lib/platform.ts";
 import { z } from "npm:zod@4.3.6";
 import { GateCommand } from "../extensions/behaviors/_lib/gate_runner.ts";
 import { Provider, TargetKind } from "../extensions/behaviors/_lib/orchestration.ts";
@@ -269,7 +269,7 @@ if (import.meta.main) {
       );
     }
     const inputs = await deliveryInputs(
-      await Deno.realPath("."),
+      await realPath("."),
       profile,
       name,
       parse(await Deno.readTextFile(path)),

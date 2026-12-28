@@ -1543,9 +1543,9 @@ jobs:
               complete independent work and report the remaining gap with evidence.
               Preserve all gates, permission boundaries and the existing allowance.
               The factory reruns the required gates and reviews the new commit.
-              For any TLC invocation, including scripts and helpers, use python3
-              ${{ inputs.kitSkillsDir }}/formal-model/budget.py ${{ data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.formalBudgetId }}
-              ${{ inputs.formalBudgetSeconds }} -- COMMAND. Reserve time for machine verification.
+              For any TLC invocation, including scripts and helpers, use
+              ${{ data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.formalBudgetCommand }}
+              -- COMMAND. Reserve time for machine verification.
 
               ${{ inputs.ticketBrief + data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.criteriaSupplement }}
 

@@ -100,6 +100,28 @@ jobs:
           echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $TLA2TOOLS_JAR" | shasum -a 256 -c -
           python3 skills/formal-model/budget.py "$(python3 -c 'import uuid; print(uuid.uuid4())')" 180 -- bash -c 'bash formal/delivery-lifecycle/check.sh && bash formal/delivery-lifecycle/check-mutations.sh'
 
+  windows:
+    name: factory-kit on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: factory-kit
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: ${{ env.DENO_VERSION }}
+      - name: Install and verify pinned Betterleaks
+        run: python -I skills/setup-factory/betterleaks.py --install
+      - run: deno task check
+      - name: Inspect a project with the documented permissions
+        run: deno task setup:windows .
+      - run: deno task test:windows
+
   quality:
     needs: [discover]
     if: needs.discover.outputs.extensions != '[]'
@@ -162,7 +184,7 @@ jobs:
   ci-gate:
     # Stable status required by the main branch ruleset.
     name: CI Gate
-    needs: [discover, extension-check, quality]
+    needs: [discover, extension-check, windows, quality]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -173,6 +195,7 @@ jobs:
           DISCOVER: ${{ needs.discover.result }}
           EXT_CHECK: ${{ needs.extension-check.result }}
           QUALITY: ${{ needs.quality.result }}
+          WINDOWS: ${{ needs.windows.result }}
         run: |
-          echo "discover=$DISCOVER extension-check=$EXT_CHECK quality=$QUALITY"
-          [[ "$DISCOVER" == success && "$EXT_CHECK" == success && "$QUALITY" == success ]]
+          echo "discover=$DISCOVER extension-check=$EXT_CHECK quality=$QUALITY windows=$WINDOWS"
+          [[ "$DISCOVER" == success && "$EXT_CHECK" == success && "$QUALITY" == success && "$WINDOWS" == success ]]

@@ -2,6 +2,14 @@ import { parse, stringify } from "jsr:@std/yaml@1.0.5";
 import { basename, join, relative } from "node:path";
 import { deliveryInputs, Profile, requiredProviders, requiresFormalCheck } from "./factory.ts";
 import { checkedHelper, skillsDir } from "../extensions/behaviors/_lib/kit_paths.ts";
+import {
+  findPython,
+  python,
+  realPath,
+  shell,
+  slashes,
+  windows,
+} from "../extensions/behaviors/_lib/platform.ts";
 import { checkTicket } from "../extensions/behaviors/_lib/writing_check.ts";
 import { githubRepository, manualRepository } from "../extensions/behaviors/_lib/delivery_modes.ts";
 
@@ -103,10 +111,10 @@ async function run(tool: string, args: string[], cwd: string) {
 }
 
 export async function inspect(root: string, source: string) {
-  const repo = await Deno.realPath(source);
+  const repo = await realPath(source);
   if (!(await Deno.stat(repo)).isDirectory) throw Error("Select a repository directory");
   const helper = await checkedHelper(await skillsDir(root), "learn-repo/discover.py");
-  const result = await run("python3", ["-I", "-B", helper, repo], root);
+  const result = await run(await python(), ["-I", "-B", helper, repo], root);
   if (!result) {
     throw Error("Repository discovery failed. Check the Python installation and read access.");
   }
@@ -192,7 +200,7 @@ export async function createProfile(
       baseBranch,
       sourceRemote,
       ...(repositoryUrl ? { repositoryUrl } : {}),
-      repoPath: relative(root, repo) || ".",
+      repoPath: slashes(relative(root, repo)) || ".",
       stage5Gates: gates,
     }],
   };
@@ -246,11 +254,32 @@ export function requirements(plan: Plan) {
 async function executable(path: string) {
   try {
     const file = await Deno.stat(path);
-    return file.isFile && Boolean((file.mode ?? 0) & 0o111);
+    return file.isFile && (windows || Boolean((file.mode ?? 0) & 0o111));
   } catch (e) {
-    if (e instanceof Deno.errors.NotFound || e instanceof Deno.errors.NotADirectory) return false;
+    // Windows cannot open the Microsoft Store placeholders that it puts on PATH.
+    if (windows || e instanceof Deno.errors.NotFound || e instanceof Deno.errors.NotADirectory) {
+      return false;
+    }
     throw e;
   }
+}
+
+/** Finds a tool the way the runner will, given the PATH to search. */
+export async function installed(tool: string, path: string, sourcePath: string) {
+  if (windows && ["python3", "sh", "bash"].includes(tool)) {
+    // These come from the real Python and Git for Windows, not from PATH.
+    return await (tool === "python3" ? python() : shell()).then(() => true, () => false);
+  }
+  // The Store puts both a placeholder and its real Python on PATH. Only running it tells them apart.
+  if (windows && tool === "python") return await findPython([tool]).then(() => true, () => false);
+  const folders = path.split(windows ? ";" : ":").filter(Boolean);
+  // Checks run in sh, which also starts npm's own script. The kit starts these ones itself.
+  const direct = ["git", "gh", "swamp", "agy", "claude", "codex"].includes(tool);
+  const names = !windows ? [tool] : direct ? [tool + ".exe"] : [tool + ".exe", tool + ".cmd", tool];
+  const candidates = tool.startsWith("./")
+    ? [join(sourcePath, tool)]
+    : folders.flatMap((dir) => names.map((name) => join(dir, name)));
+  return (await Promise.all(candidates.map(executable))).some(Boolean);
 }
 
 export async function doctor(
@@ -272,16 +301,13 @@ export async function doctor(
   manual.push(...writing.findings.filter((x) => x.severity === "warning").map((x) => x.message));
   const missing: string[] = [];
   for (const tool of tools) {
-    const candidates = tool.startsWith("./")
-      ? [join(plan.sourcePath, tool)]
-      : path.split(":").filter(Boolean).map((dir) => join(dir, tool));
-    if (!(await Promise.all(candidates.map(executable))).some(Boolean)) missing.push(tool);
+    if (!await installed(tool, path, plan.sourcePath)) missing.push(tool);
   }
   if (missing.length) problems.push("Missing executables: " + missing.join(", "));
   if (tools.includes("xcodebuild") && Deno.build.os !== "darwin") {
     problems.push("Run Xcode gates on macOS.");
   }
-  const source = await Deno.realPath(plan.sourcePath);
+  const source = await realPath(plan.sourcePath);
   if (!missing.includes("git")) {
     const git = (...args: string[]) => run("git", args, source);
     if (await git("rev-parse", "--show-toplevel") !== source) {
@@ -328,7 +354,7 @@ export async function doctor(
     }
   }
   const scanner = await checkedHelper(await skillsDir(root), "setup-factory/betterleaks.py");
-  if (!missing.includes("python3") && !await run("python3", ["-I", "-B", scanner], root)) {
+  if (!missing.includes("python3") && !await run(await python(), ["-I", "-B", scanner], root)) {
     problems.push(
       "Betterleaks self-test failed. Run the pinned setup helper and check its result.",
     );
@@ -363,7 +389,7 @@ export async function doctor(
 if (import.meta.main) {
   try {
     const [repo, flag, file, extra] = Deno.args;
-    const root = await Deno.realPath(".");
+    const root = await realPath(".");
     if (repo === "--examples" && !flag) console.log(stringify(exampleProfile()));
     else if (repo === "doctor" && flag && file && Deno.args.length <= 4) {
       const report = await doctor(
