@@ -1,3 +1,7 @@
+# 2026.12.28.1
+
+New rollout tables default to four active tickets to match Factory Kit. Existing rollout settings are preserved.
+
 # 2026.12.27.4
 
 Resolves standalone dashboard storage under the selected controller, records check counts and requires affirmative review evidence for approval metrics.

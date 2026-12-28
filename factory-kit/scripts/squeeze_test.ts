@@ -473,6 +473,49 @@ nodes:
   }
 });
 
+Deno.test("rollouts default to four active tickets and enforce the configured limit at claim time", () => {
+  for (
+    const [budget, limit] of [
+      ["", 4],
+      ["budget: {maxBatchUsd: 200}", 4],
+      ["budget: {maxActiveLeads: 2}", 2],
+    ] as const
+  ) {
+    const { manifest } = parseRolloutManifest(`
+name: sample
+${budget}
+targets: {api: {repoPath: ../api}}
+nodes:
+${
+      [1, 2, 3, 4, 5].map((i) => "  - {id: t" + i + ", target: api, ticketRef: EX-" + i + "}").join(
+        "\n",
+      )
+    }
+`);
+    const db = openDb(":memory:");
+    try {
+      syncManifestToDb(db, manifest, "sample.yaml");
+      const plan = () => computeDispatchPlan(manifest, loadNodeStates(db, "sample"));
+      assertEquals(plan().ticketsToDispatch.length, limit);
+      assertEquals(
+        db.prepare("SELECT max_active_leads FROM rollouts").get()?.max_active_leads,
+        limit,
+      );
+      const start = (i: number) =>
+        claim(db, manifest, "EX-" + i, "api", "guided", "opus", "medium", false);
+      for (let i = 1; i <= limit; i++) start(i);
+      db.exec("UPDATE rollout_nodes SET status='awaiting-design' WHERE node_id='t1'");
+      assertEquals(plan().activeLeads, limit);
+      assertThrows(() => start(limit + 1), Error, "ineligible");
+      db.exec("UPDATE rollout_nodes SET status='merged' WHERE node_id='t1'");
+      start(limit + 1);
+      assertEquals(plan().activeLeads, limit);
+    } finally {
+      db.close();
+    }
+  }
+});
+
 Deno.test("a stopped unattended rollout releases its slot, retains dependencies and can recover as Guided", () => {
   const db = openDb(":memory:");
   try {
