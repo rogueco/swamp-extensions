@@ -33,7 +33,8 @@ environments to reviewed main commits. Provide a separate least-privilege
 checks and pulling public dependencies. Swamp requires authentication even for local commands. A temporary Swamp launcher uses a private key file outside the stage. No child receives the key value through the environment. The CLI fixture excludes that launcher. The validator removes the file on exit. Use clean disposable runners without saved logins. This limits inheritance and does not isolate untrusted code running under the same account. Keep the publishing `SWAMP_API_KEY`
 in publish only. Require environment approval before uploading. Never configure
 either as a repository secret available to PR jobs. A missing credential blocks
-validation. Run the main CI package matrix on macOS and Linux, then the
-manual dry run on that same commit before authorising upload. The upload job requires successful push CI for its main SHA. The default release channel is rc. Compare the printed archive hash with the installed registry artifact before promoting any release. The upload job
+validation. The main CI package matrix must pass on macOS and Linux. New manifest
+versions on that commit are then offered for upload to rc. After approval, the upload job
+repeats the package checks on that same commit before uploading. The upload job requires successful push CI for its main SHA. Use a manual dry run to rehearse a release. Compare the printed archive hash with the installed registry artifact before promoting any release. The upload job
 checks its own stage and passes the same manifest to Swamp. Registry processing
 and final public repository points still require independent confirmation.

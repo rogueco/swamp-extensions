@@ -68,9 +68,16 @@ For Factory Kit, SDLC Telemetry or LLM Pricing, run the package checks from its 
 python3 -I ../.github/check-extension.py
 ```
 
-Sign in to Swamp first. This checks the staged manifest and tests the extracted package. Use the
-shared publish workflow for releases. Other extensions can run
-`swamp extension quality manifest.yaml` from their own Swamp repository.
+Sign in to Swamp first. This checks the staged manifest and tests the extracted package. Other
+extensions can run `swamp extension quality manifest.yaml` from their own Swamp repository.
+
+## Releasing
+
+1. Bump `version` in the extension's `manifest.yaml` and merge to `main`.
+2. When CI passes, the [publish workflow](.github/workflows/publish.yml) finds every version that is
+   not in the registry yet. Approve the `publish` deployment to release them on the `rc` channel.
+3. To make a release stable, run the publish workflow by hand with the `stable` channel and
+   `dry_run` off. This promotes the tested `rc` version without uploading it again.
 
 ## Licensing
 
