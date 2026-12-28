@@ -1,3 +1,7 @@
+# 2026.12.28.1
+
+The outbound scan accepts a password variable that a call passes under its own name. Quoted values, other names and configuration lines are still blocked.
+
 # 2026.12.27.5
 
 Opt-in Squeeze rollouts can resolve stacked ticket branches from permanent repository profiles. The launcher checks the parent PR and its remote head before reserving a delivery.

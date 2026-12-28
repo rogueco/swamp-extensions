@@ -571,7 +571,7 @@ async function recordReview(
 /** Swamp delivery behavior for ticket validation, review, verification and PR evidence. */
 export const model = {
   type: "@rogueco/factory-kit/delivery",
-  version: "2026.12.27.5",
+  version: "2026.12.28.1",
   globalArguments: z.object({
     projectName: z.string().default("default"),
     /** Optional Google Gemini API key supplied via a Swamp vault for Stage 04/05 cross-provider calls. */
