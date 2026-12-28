@@ -480,6 +480,12 @@ Codex does the whole engineering and outcome review of a ticket with screenshots
 Claude is next [in the usual order](#when-a-reviewer-is-unavailable). The PR lists
 Gemini as unavailable because it cannot open screenshots.
 
+The `agy` command reads about the first 192,000 bytes of its input, drops the rest
+and still succeeds. The kit splits the change into smaller parts when the ticket and
+earlier findings are long. If they leave too little room for the code, the PR lists
+Gemini as unavailable because the input is too long, and the next reviewer does the
+whole review.
+
 The kit accepts decodable PNG, JPEG and WebP blobs, up to 12 MiB combined
 across both versions per review. PNGs are limited to 40 million pixels.
 Undeclared images, unsupported binaries, symlinks in place of screenshots,

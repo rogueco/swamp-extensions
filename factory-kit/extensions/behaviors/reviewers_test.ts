@@ -291,6 +291,49 @@ Deno.test("a reviewer that stops part-way is replaced for the whole change and i
     });
   }, { "a.txt": "a".repeat(80) + "\n", "b.txt": "b".repeat(80) + "\n" }));
 
+Deno.test("a long ticket splits the change so agy receives every part in full", () =>
+  ticket(
+    async (workingDir) => {
+      await withTools({ agy: () => says.agy("Verdict: approve") }, async (calls) => {
+        const result = await callAgyCli({
+          workingDir,
+          diffBase: "main",
+          prompt: "Review " + "t".repeat(100_000),
+          reviewers: order.engineering,
+        });
+        // One part of up to 120,000 bytes would not have fitted beside this ticket.
+        assertEquals(result.chunkCount > 1, true);
+        assertEquals(calls.length, result.chunkCount);
+        for (const { prompt } of calls) {
+          assertEquals(new TextEncoder().encode(prompt).length <= 185_000, true);
+        }
+        const sent = calls.map((c) => c.prompt).join("");
+        for (const name of ["a", "b", "c"]) {
+          assertEquals(sent.split("+" + name.repeat(50) + "\n").length - 1, 1_000);
+        }
+        assertEquals([result.aggregatedVerdict, result.unavailable], ["approve", []]);
+      });
+    },
+    Object.fromEntries(
+      ["a", "b", "c"].map((n) => [n + ".txt", (n.repeat(50) + "\n").repeat(1_000)]),
+    ),
+  ));
+
+Deno.test("agy is passed over when the ticket leaves no room for the code", () =>
+  ticket(async (workingDir) => {
+    await withTools({ codex: () => says.codex("Verdict: approve") }, async (calls) => {
+      const result = await callAgyCli({
+        workingDir,
+        diffBase: "main",
+        prompt: "Review " + "t".repeat(190_000),
+        reviewers: order.engineering,
+      });
+      assertEquals(calls.map((c) => c.binary), ["codex"]);
+      assertEquals(result.unavailable.map((u) => u.reason), ["input too long"]);
+      assertEquals([result.provider, result.aggregatedVerdict], ["openai", "approve"]);
+    });
+  }));
+
 Deno.test("a stand-in from Claude starts a new session that can open only the screenshots", async () => {
   const screen = Uint8Array.fromBase64(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -641,6 +684,7 @@ Deno.test("the council gate needs every seat, on this commit, from the next revi
     });
     assertEquals([result.needsRepair, result.reviseSeats], [true, ["council-ddd"]]);
     assertStringIncludes(result.combinedFindings as string, "### Outcome\nMet.");
+    assertEquals(result.engineeringFindings, good.engineering.text);
     await assertRejects(() => Deno.stat(snapshot.snapshotDir), Deno.errors.NotFound);
     const receipts = JSON.parse(result.receipts as string);
     assertEquals(receipts.length, requiredSeats(policy).length);
