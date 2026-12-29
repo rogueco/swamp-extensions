@@ -1,7 +1,8 @@
 # 2026.12.29.3
 
-- Launch a ticket by its key with `deno task ticket EX-123 brief.json`. It needs only
-  the kit, and it is how tickets in a rollout start, including stacked ones.
+- Launch a ticket by its key with `deno task ticket EX-123 brief.json --run`. It needs
+  only the kit, and it is how tickets in a rollout start, including stacked ones.
+  Without `--run`, the command only prints the launch inputs.
   `factory deliver` now refuses a ticket that is in the profile's rollout.
 - Add a ticket source, a script of yours that checks each ticket with your own tracker
   before it starts. `tickets.workRoot` chooses the folder for worktrees.

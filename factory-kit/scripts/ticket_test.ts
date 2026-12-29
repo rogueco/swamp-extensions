@@ -282,11 +282,13 @@ Deno.test("a ticket source can pass or refuse a launch, and a faulty one stops i
   const run = (name: string, input = request, timeoutMs?: number) =>
     verifyTicket(root, "integrations/example/" + name + ".sh", input, sh, timeoutMs);
   const write = (name: string, code: string) => Deno.writeTextFile(dir + "/" + name + ".sh", code);
+  // Git's sh names folders /c/a/b, which Windows cannot open. pwd -W prints C:/a/b.
+  const pwd = Deno.build.os === "windows" ? "pwd -W" : "pwd";
   try {
     await Deno.mkdir(dir, { recursive: true });
     await write(
       "passing",
-      `printf '%s\\n' "$PWD" "$#" "$1" > seen; cat >> seen; printf '{"key":"EX-42"}'`,
+      `printf '%s\\n' "$(${pwd})" "$#" "$1" > seen; cat >> seen; printf '{"key":"EX-42"}'`,
     );
     await run("passing");
     // The key and context arrive only on stdin, and the script runs from the controller root.
