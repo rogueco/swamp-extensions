@@ -62,22 +62,26 @@ deno task fmt:check
 deno task test
 ```
 
-For Factory Kit, SDLC Telemetry or LLM Pricing, run the package checks from its directory.
+Then run the package checks from the same folder.
 
 ```sh
 python3 -I ../.github/check-extension.py
 ```
 
-Sign in to Swamp first. This checks the staged manifest and tests the extracted package. Other
-extensions can run `swamp extension quality manifest.yaml` from their own Swamp repository.
+Sign in to Swamp first. This builds the package, compares it with its reviewed file list, scans it
+and tests the extracted contents. A new file fails until its line is added to
+[the list](.github/PRIVACY.md#adding-a-file).
 
 ## Releasing
 
 1. Bump `version` in the extension's `manifest.yaml` and merge to `main`.
-2. When CI passes, the [publish workflow](.github/workflows/publish.yml) finds every version that is
-   not in the registry yet. Approve the `publish` deployment to release them on the `rc` channel.
+2. When CI passes, the [publish workflow](.github/workflows/publish.yml) builds and checks every version
+   that is not in the registry yet. Approve the `publish` deployment to release those exact packages on
+   the `rc` channel. Only the newest commit on `main` can be released.
 3. To make a release stable, run the publish workflow by hand with the `stable` channel and
-   `dry_run` off. This promotes the tested `rc` version without uploading it again.
+   `dry_run` off. This checks and promotes the published `rc` version without uploading it again.
+
+Release through this workflow only. See [the release checks](.github/PRIVACY.md#protected-validation-and-release).
 
 ## Licensing
 

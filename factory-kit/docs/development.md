@@ -149,7 +149,7 @@ offline with the injectable CLI runners and fetch client.
 
 ## Parallel deliveries
 
-Use `deno task factory deliver` or `deno task squeeze` from the controller.
+Use `deno task factory deliver` or `deno task ticket` from the controller.
 Both register work under the same controller lock, including tickets outside a
 rollout. Run `deno task coordinate status` for active reservations, pending kit
 maintenance and assigned migration numbers. Read status before retrying a
@@ -192,9 +192,9 @@ example, add this to the ticket JSON or YAML.
 
 ```yaml
 coordination:
-  paths: [src/accounts, tests/accounts, db/migrations/047_accounts.sql]
+  paths: [src/accounts, tests/accounts, db/migrations/002_accounts.sql]
   locks: [accounts-schema]
-  migration: {directory: db/migrations, number: 47, digits: 3}
+  migration: {directory: db/migrations, number: 2, digits: 3}
 ```
 
 Locks apply across repositories. A conflicting launch identifies its blocker
@@ -295,29 +295,13 @@ Treat the recorded rejection as final. If signal delivery succeeded but resuming
 interrupted, check history and resume that exact run without signalling again.
 A pinned workflow keeps its original revision across updates.
 
-### Optional Squeeze and rollout support
+### Ticket launcher and rollouts
 
-Controllers using the source installer can opt in to Squeeze with
-`"squeezeReporting": true` in `factory/kit-local.json`. Sync the kit to install
-the two reporting hooks. Keep credentials in the installed Hub models.
-In the V2 profile add `squeeze: {workflow: example-delivery, workRoot: work}`,
-a trusted optional `instructions` string inside that block and target bindings
-`project: EX` and `squeeze: example`. Install both `squeeze-issues-example` and
-`squeeze-factory-example` with the correct project guard. The launcher needs
-Deno and Swamp. Reports also use Bash and Python 3 with SQLite and POSIX file locking.
-
-`deno task squeeze EX-123 work/brief.json --target service` previews the inputs.
-Supply a goal, criteria array, ticketBrief and outOfScope, plus applicable risk
-flags and complexity. Use `--check` for a live read-only Hub check and `--run`
-for delivery. Design Only skips build reporting. Hand-started work checks
-the advertised workflow separately from queue assignment. Opt-in reports send the ticket and run identifiers, start time, branch,
-step labels and status, provider and model usage, call and token totals,
-reported costs, pricing coverage and supervisor estimates. Successful reports
-can include the verified commit, review score and confidence. A matching
-approval can send the acceptance criteria verbatim. Enable reporting only
-for a separately provisioned hub authorised to receive those fields. Only a successful PR evidence assertion and
-a matching PR head can be reported done. A reporting failure leaves delivery
-evidence intact. Inspect the hub steps when reconciling a run.
+`deno task ticket` starts a delivery from a ticket key and a JSON brief. Rollouts,
+stacked tickets and restarts with a revised design use it. It needs nothing
+outside the kit. A controller can also check each ticket with its own tracker first.
+See [launch tickets by key](ticket-sources.md) for the brief, the profile settings
+and how to write a ticket source.
 
 #### Restarting after a revised design
 
@@ -359,14 +343,15 @@ These rules still hold:
 - All checks, four review seats and the secret scans run again from the start.
 
 ```sh
-deno task squeeze EX-123 work/brief.json --target service --lane guided \
+deno task ticket EX-123 work/brief.json --target service --lane guided \
   --restart-from "$OLD_RUN_ID" --expected-head "$FULL_COMMIT" \
   --design work/revised.md --design-sha256 "$REVIEWED_FILE_SHA256"
 ```
 
 The preview reads local history, pending waits and Git. It prints the design,
-so keep its output private. Add `--check` to check Squeeze access and queue
-state. After authorisation, add `--run` instead. The launcher rechecks the
+so keep its output private. Add `--check` to run the launch checks without
+starting, including your ticket source if you have one. After authorisation, add
+`--run` instead. The launcher rechecks the
 worktree and prior run. Rollouts also check the previous reservation, pause,
 dependencies, shared locks and available budget. The reservation counts known
 costs from prior runs and prevents a second launch against the same run. If
@@ -387,77 +372,9 @@ deno task coordinate resume "$NEW_RUN_ID"
 
 The coordinator sets the lock timeout for the resume process.
 
-#### Cost coverage
-
-Squeeze's current finish method accepts a single model. The acknowledged usage
-fields continue to track Claude workflow calls. The summary adds all models,
-reported prices, additional estimates, linked supervision, coverage and the
-ticket's other locally synced attempts. It is a snapshot at finish. Later work
-appears in telemetry. No historical reports are resent. Estimates never change
-charges, release rules or dispatch budgets.
-
-The usage reader runs offline. Before enabling reporting, cache its pinned
-dependencies using the same Deno installation, account and cache directory
-that run the controller. From the kit root, run the following once with
-network access. For an installed skill, substitute its path to `usage.ts`.
-
-```sh
-deno cache --no-config --no-lock skills/setup-factory/usage.ts
-```
-
-The `test:sync` task does this automatically. Caching the application's
-dependencies from its lockfile alone can leave the offline reader without
-the package metadata it needs. If estimates are unavailable, reported
-amounts remain visible and missing prices stay unknown.
-
-The default catalogue is `.swamp/llm-pricing/catalogue.json`. A controller may
-provide a private `.swamp/factory-costs.json` like this. Set the dashboard's
-`--pricing-catalogue` to the same file. Leave out `claudeProject` to disable
-supervisor attribution.
-
-```json
-{
-  "catalogue": "/absolute/path/to/catalogue.json",
-  "claudeProject": "/example/.claude/projects/-example-controller"
-}
-```
-
-Use the top-level Claude project for the controller. Only assistant requests
-with a recognised Swamp or coordinator command linked to exactly one run
-UUID count. A shared session can therefore contribute to several runs.
-Subagents, ticket-only references, ambiguous commands and ordinary discussion
-are excluded. Only numeric summaries leave the reader. Missing prices remain
-unknown. The estimate measures token value and cannot determine the bill.
-
-Keep `skills/setup-factory/accounting.ts` and `price_reader.ts` identical to
-the matching files in the SDLC Telemetry extension's `extensions/behaviors/_lib`.
-The shared catalogue reader originates in the LLM pricing extension.
-
-#### Reconciling a Squeeze report
-
-A finished report stays final. The next finish after new delivery work uses
-a suffix such as `-r2`. The reporter subtracts acknowledged token totals and
-known Claude cost from the cumulative usage. The model table in each summary
-is cumulative. Retrying the same finish reuses its reference and cumulative
-attempt totals. Suspended deliveries wait for a result. Cancelled deliveries
-report cancellation. An uncertain, conflicting final acknowledgement or a
-drop in cumulative usage requires reconciliation before further reporting.
-
-Preview from the original controller using its local Swamp history, Hub run
-resources and telemetry. Keep the preview private. It may contain criteria.
-
-```sh
-HUB_DRY_RUN=1 bash skills/setup-factory/hub-report-run.sh \
-  example "$RUN_ID" EX-123 ex-123 auto example-delivery
-```
-
-Check the reference, result and incremental amounts before authorising a
-report. Omitting `HUB_DRY_RUN=1` sends it. Retain the local acknowledgement
-history. A reporting retry requires no rebuild, approval signal or resumption.
-
 #### Stacked deliveries
 
-Use `rollout: {manifest: rollout.yaml, resolveBranches: true}` with one Squeeze target per
+Use `rollout: {manifest: rollout.yaml, resolveBranches: true}` with one target per
 checkout. Set its GitHub repository URL, project, permanent base and gates in the controller.
 For a child ticket set `stackOn` to its parent node ID in the reviewed rollout. Both tickets
 must belong to that project and checkout. The child uses `factory/<lowercase parent ticket>`.
@@ -473,7 +390,7 @@ The launcher never substitutes the default branch. Publication uses the same rou
 #### Rollout coordination
 
 Rollout coordination is optional. Single tickets need no manifest or rollout
-database. Add `rollout: {manifest: rollout.yaml}` to bind the Squeeze launcher.
+database. Add `rollout: {manifest: rollout.yaml}` to bind the ticket launcher.
 Each rollout allows four active tickets by default. Running tickets and tickets
 waiting for design approval both count. Set `budget.maxActiveLeads` in the
 manifest to change the limit. Dependencies, locks and the batch budget can
@@ -483,7 +400,7 @@ reservation checks independently of this rollout limit.
 Use distinct ticketRef values, target names matching the profile, dependencies,
 locks, a budget and any owner gates. Set `requireTicketRefs: true` in
 the rollout manifest to keep an unbound starter plan dormant. Tick lists
-the missing assignments under `unboundTickets`. Keep manual and Squeeze scheduling on
+the missing assignments under `unboundTickets`. Keep manual scheduling and the launcher on
 the same controller and local SQLite file. Tick plans a wave. It never starts
 agents or approves a gate. Dry runs leave the manifest and database unchanged.
 
@@ -542,6 +459,121 @@ deno task orchestrate resume --rollout release
 Restoring leaves the plan paused. Review historical ticket states before
 resuming. Restore does not replay a ticket or carry approvals to another plan.
 Keep sensitive information out of the optional archive note.
+
+### Lifecycle reporter
+
+A lifecycle reporter is a script of yours that runs when a delivery starts and when
+it ends. Use it to update a tracker, a chat channel or a dashboard. It needs a
+source installation and is off by default.
+
+Put the script in `integrations/` and name it in `factory/kit-local.json`. Then
+[sync the kit](#keeping-a-local-installation-aligned) to add the two workflow steps.
+
+```json
+{"lifecycleReporter": "integrations/example/report.sh"}
+```
+
+The workflow runs it from the controller root.
+
+```sh
+bash integrations/example/report.sh begin RUN_ID skills/setup-factory
+bash integrations/example/report.sh finish RUN_ID skills/setup-factory
+```
+
+The last argument is the folder with the kit helpers this run uses. For a pinned
+delivery it is the pinned copy, so use it instead of a fixed path.
+
+- Both steps run for every delivery, including Design Only and runs without an
+  `issueKey`. Your script decides what to ignore. Exit 0 for a run you do not want.
+- `finish` can arrive without a `begin`, for example when the ticket is invalid.
+- A failure or timeout never blocks the delivery. `begin` has two minutes and
+  `finish` has five.
+- A resumed delivery can call the script again. Make repeated calls safe.
+- The script runs with the controller's permissions, and kit updates do not pin it.
+  Review changes to it as you would the profile.
+- Sync needs a regular file. It refuses a symlink, and it refuses to combine a
+  reporter with `deliveryInserts`.
+
+#### Run summary
+
+`run_summary.py` collects what a reporter usually needs. It reads local Swamp
+history, receipts and telemetry, prints one JSON object and sends nothing. This
+reporter posts the result with a Swamp behavior of your own.
+
+```sh
+#!/bin/bash
+set -euo pipefail
+summary=$(python3 -B "$3/run_summary.py" "$2")
+# Ignore designs and runs without a ticket key.
+jq -e '.run.inputs | .lane != "design-only" and (.issueKey // "") != ""' <<< "$summary" > /dev/null || exit 0
+jq '{state: (.outcome // "running"), text: .summary}' <<< "$summary" |
+  swamp behavior run example-tracker update --stdin --literal-inputs --no-telemetry
+```
+
+You can also run it by hand with
+`python3 -B skills/setup-factory/run_summary.py RUN_ID`.
+
+| Field | Meaning |
+|---|---|
+| `version` | `1`. It changes if a field changes meaning. |
+| `run` | `id`, `status`, `startedAt`, `completedAt` and the full `inputs`, including `ticketContext` |
+| `outcome` | `succeeded`, `failed`, `cancelled`, or `null`. `null` only means that the run is still running or waiting. |
+| `branch`, `verifiedSha` | The ticket branch, and the verified PR head after a successful delivery |
+| `jobs` | `name`, `status` and `completedAt` of every workflow job except the reporter's own, as Swamp records them. `completedAt` is `null` until the job ends. |
+| `review` | `approved`, `score` and `sha` from the outcome reviewer, or `null` without a review. `approved` is `true` only for the verified commit with no repairs left. |
+| `usage.byModel` | Calls, tokens and reported cost for each model. `priced` counts the calls that reported a cost. |
+| `usage.projection` | Estimates and supervisor turns, or `null` when they are unavailable |
+| `summary` | The same information as Markdown |
+
+`succeeded` needs a passed PR evidence check and a PR head that matches the
+verified commit. A Design Only run opens no pull request. It has `succeeded` once
+its design note is saved, and `verifiedSha` and `review` stay `null`. The inputs
+contain the whole brief and the summary can contain costs, so choose which fields
+leave the machine.
+
+#### Cost coverage
+
+A run summary covers every model, reported prices, additional estimates, linked
+supervision, coverage and the ticket's other locally synced attempts. It is a
+snapshot. Later work appears in telemetry. Estimates never change charges,
+release rules or dispatch budgets.
+
+The usage reader runs offline. Before using estimates, cache its pinned
+dependencies using the same Deno installation, account and cache directory
+that run the controller. From the kit root, run the following once with
+network access. For an installed skill, substitute its path to `usage.ts`.
+
+```sh
+deno cache --no-config --no-lock skills/setup-factory/usage.ts
+```
+
+The `test:sync` task does this automatically. Caching the application's
+dependencies from its lockfile alone can leave the offline reader without
+the package metadata it needs. If estimates are unavailable, reported
+amounts remain visible and missing prices stay unknown.
+
+The default catalogue is `.swamp/llm-pricing/catalogue.json`. A controller may
+provide a private `.swamp/factory-costs.json` like this. Set the dashboard's
+`--pricing-catalogue` to the same file. Leave out `claudeProject` to disable
+supervisor attribution.
+
+```json
+{
+  "catalogue": "/absolute/path/to/catalogue.json",
+  "claudeProject": "/example/.claude/projects/-example-controller"
+}
+```
+
+Use the top-level Claude project for the controller. Only assistant requests
+with a recognised Swamp or coordinator command linked to exactly one run
+UUID count. A shared session can therefore contribute to several runs.
+Subagents, ticket-only references, ambiguous commands and ordinary discussion
+are excluded. Only numeric summaries leave the reader. Missing prices remain
+unknown. The estimate measures token value and cannot determine the bill.
+
+Keep `skills/setup-factory/accounting.ts` and `price_reader.ts` identical to
+the matching files in the SDLC Telemetry extension's `extensions/behaviors/_lib`.
+The shared catalogue reader originates in the LLM pricing extension.
 
 ## Kit lifecycle model
 
@@ -642,12 +674,13 @@ preview a rollback. Add `--apply` to restore if managed files are unchanged.
 Schedule updates between deliveries. The sync lock serialises installers and
 cannot prevent another process from launching a workflow during an update.
 Keep installation settings in the consumer's trusted `factory/kit-local.json`.
-Use `modelsLayout` for a reconciled `extensions/models` tree, `localNames` for
+Use `lifecycleReporter` for [your own reporter](#lifecycle-reporter),
+`modelsLayout` for a reconciled `extensions/models` tree, `localNames` for
 unprefixed workflows, `guidedDefault` for owner review and `projectReadme`
-to keep the local README. All four flags default to false. `extraReadOnlyDirs`
+to keep the local README. These four flags default to false. `extraReadOnlyDirs`
 takes absolute paths on this host. `deliveryInserts` accepts trusted YAML
 fragments for `inputs`, `preflight` and `jobs`. Review these as executable code.
-Never build them from ticket data. The installer refuses to guess when a
+Never build them from ticket data. A changed setting needs a full sync. The installer refuses to guess when a
 workflow insertion point moves. Keep local check commands in the profile
 and `skills/verification-registry.json`. A native verification profile
 requires an explicit adapter before its checks count towards delivery.
@@ -655,9 +688,32 @@ The sync copies this working tree, including uncommitted kit changes, and
 records the source pin, local settings digest, rendered file hashes and
 UTC installation time in the consumer's `factory/kit.lock.json`.
 Different controllers can share one source pin and have different installed pins.
-It stops on conflicting local edits or retired files. The profile,
-project runners, extension pins, Squeeze bindings, Swamp state and worktrees
-stay local. Revalidate the consumer workflows and tests after a refresh.
+It stops on conflicting local edits. The profile, project runners, extension
+pins, Swamp state, worktrees and everything in `integrations/` stay local. Sync
+never installs, changes or removes a file in `integrations/`. Revalidate the
+consumer workflows and tests after a refresh.
+
+#### Files the kit no longer ships
+
+A new version can drop a file that an earlier one installed. A full sync then
+stops and lists each one. Check that nothing of yours uses them, then repeat the
+command with `--retire PATH` for every file.
+
+```sh
+python3 scripts/sync-factory.py /path/to/factory --retire scripts/example.ts
+python3 scripts/sync-factory.py /path/to/factory --retire scripts/example.ts --apply --pin HASH
+```
+
+Only an unedited file from the kit lock can be retired. The same checks for
+running and waiting deliveries apply, and the restore point includes the file. A
+delivery on a pinned revision keeps its own copy.
+
+A parallel installation keeps these files, because legacy deliveries can still
+use them. It removes Deno tasks that would start a dropped launcher. Retire the
+files in the next full sync.
+
+`kit-local.json` is not part of a restore point. After changing it for an update,
+run `--restore` first and then put the earlier settings back.
 
 ## Multiple hosts
 
@@ -683,7 +739,7 @@ run and commit. Share only the telemetry needed for reporting.
 
 Keep the public source separate from the working controller. Export only reviewed
 files into a new folder without Git history. Exclude local walkthroughs, delivery
-reports, client profiles, tool caches, and worktrees. Check the exported tree
+reports, local profiles, tool caches, and worktrees. Check the exported tree
 and the extracted registry archive independently. A file omitted from the
 manifest can still be visible on GitHub.
 
@@ -728,7 +784,7 @@ When moving a reviewed parallel override into a full installation, use
 preview. It must still match its recorded override hash. Use `--retain deno.lock`
 to preserve a controller's local dependency resolution.
 
-A Full Delivery restart requires a single-use reservation issued by the Squeeze launcher after it validates the ticket history, pinned head and restart limit under the controller lock. Direct workflow starts cannot supply that authority. Use Guided for fresh owner approval.
+A Full Delivery restart requires a single-use reservation issued by the ticket launcher after it validates the ticket history, pinned head and restart limit under the controller lock. Direct workflow starts cannot supply that authority. Use Guided for fresh owner approval.
 
 ## Recover a local reservation
 

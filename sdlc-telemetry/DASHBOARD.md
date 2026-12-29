@@ -17,12 +17,64 @@ deno run --no-config --no-lock --no-prompt --allow-read --allow-write \
   --port 4191 --factory example --repo-dir "$PWD"
 ```
 
+Choose another `--port` if this one is busy. No Swamp sign-in is needed to view recorded
+data. Sync calls the signed-in `swamp` CLI and reports an error without it.
+
 With the optional Factory Kit command, use `factory dashboard add example` and
 `factory dashboard start` instead. The dashboard runs separately from the
 collector. Sync is the only browser write. Browser POSTs require a matching
 loopback origin and X-Dashboard-Sync. Only use trusted controllers. Keep the
 server on loopback and avoid exposing it through a proxy. Examples using
 `deno task` below are for contributors running the source checkout.
+
+## Try it with sample data
+
+This starts the dashboard on two invented runs in a new temporary directory. Run it
+from the same controller, or from a source checkout with `files=.` in this directory.
+Nothing is read from your own runs and Sync is switched off.
+
+```sh
+export PATH="$HOME/.swamp/deno:$PATH"
+files=.swamp/pulled-extensions/@rogueco/sdlc-telemetry/files
+demo=$(mktemp -d)
+deno run --no-config --no-lock --no-prompt --allow-read --allow-write \
+  --allow-net=127.0.0.1 --allow-sys=statfs --allow-env=TMPDIR,TEMP,TMP \
+  --allow-run=swamp,git,/usr/bin/xcrun "$files/dashboard/server.ts" \
+  --port 4196 --repo-dir "$demo" --seed-demo --offline-demo
+```
+
+Open http://127.0.0.1:4196/. In a second terminal, check the API with
+`curl http://127.0.0.1:4196/api/summary`. It reports a `runCount` of 2. Stop with Ctrl-C and
+delete the temporary directory. Always pair `--seed-demo` with an empty directory,
+because it writes the sample runs into the selected database.
+
+## Options
+
+Every option takes one value unless marked as a switch. All are optional, except that each
+`--factory` needs a `--repo-dir`.
+
+| Option | Purpose |
+| --- | --- |
+| `--port` | Loopback port. The server uses 4190 if you leave it out. |
+| `--repo-dir` | Controller directory. Defaults to the current directory. |
+| `--db` | Database path. Defaults to `.swamp/sdlc-telemetry.sqlite` in the controller. |
+| `--factory`, `--label` | Lowercase ID and optional display name. Each `--factory` starts a block for one controller. |
+| `--legacy-port` | Second port for one `--factory` block, for example to keep old bookmarks working. |
+| `--auto-sync` | Switch. Sync with Swamp in the background every two minutes. |
+| `--delivery-repos` | Comma-separated absolute paths of local clones to check for merges. |
+| `--watch-root`, `--claude-projects` | Worktree root and Claude project logs. Set both to monitor helpers. |
+| `--cache-root` | Second worktree root for cache analysis. Needs the pair above. |
+| `--pricing-catalogue` | Catalogue written by `@rogueco/llm-pricing`. Defaults to `llm-pricing/catalogue.json` beside the database. |
+| `--improvement-report` | Summary written by Factory Kit's `factory-improve`. Defaults to `.swamp/factory-improve/summary.json` in the controller. |
+| `--kit-manifest` | Factory Kit manifest to compare installed versions with. |
+| `--simulator-prefix` | Extra simulator name prefix to list, ending in a dash. Repeat for more. |
+| `--session-file` | File holding a 48-character lowercase hex password. The user name is `factory`. |
+| `--projects` | Comma-separated `name=/path/to.sqlite` databases to compare in Portfolio. Not with `--factory`. |
+| `--seed-demo`, `--offline-demo` | Switches. Write the sample runs (not with `--factory`), and turn Sync off. |
+
+With `--factory` blocks, put `--port`, `--auto-sync`, `--pricing-catalogue`,
+`--improvement-report`, `--kit-manifest`, `--simulator-prefix` and `--session-file` before the
+first block. The others belong inside a block.
 
 ## Archived plans
 
@@ -52,7 +104,7 @@ During Swamp sync the dashboard reads structured agent output and final gate
 receipts for the matching run. A finding uses a single line in the agent response.
 
 ```text
-TLC_FINDING {"kind":"bug","id":"stale-reply","model":"Session","component":"Account switch","invariant":"ReplyIsCurrent","summary":"A delayed reply updated the next account.","evidence":"docs/formal/session/README.md#trace-1","round":1,"fix":"abc1234"}
+TLC_FINDING {"kind":"bug","id":"lost-update","model":"Counter","component":"Shared counter","invariant":"NoLostUpdate","summary":"Two writers read the same value and one increment was lost.","evidence":"docs/formal/counter/README.md#trace-1","round":1,"fix":"abc1234"}
 ```
 
 Use a stable id per root cause within a project and ticket. A second receipt
@@ -83,7 +135,7 @@ deno task dashboard -- --repo-dir /path/to/factory \
 The opt-in reader uses the local factory-deliver index and run files to match
 Claude asynchronous helper launches in the exact worktree and stage time window.
 It reads local JSONL logs, discards message text and tool contents and stores
-the ticket and run, an opaque helper reference, stage, timestamps and incident status in SQLite. Existing rows may contain previous session IDs. Archive or purge them under the local retention policy before sharing a database.
+the ticket and run, an opaque helper reference, stage, timestamps and incident status in SQLite. Databases from earlier versions can hold session IDs. Purge those rows under your retention policy before sharing a database.
 It checks running design, build, verification and repair stages. It also
 reconstructs incidents from runs completed within the past day when logs and
 worktrees remain available. Unsupported agents, missing launch records and
@@ -162,7 +214,7 @@ text or session identifiers are added to dashboard responses or SQLite.
 This is partial coverage. Conversations without a qualifying tool call are
 excluded. Each linked turn contributes once, including after delivery.
 
-The Factory Kit Squeeze reader uses matching offline copies of
+Factory Kit's offline run summary uses matching copies of
 `extensions/behaviors/_lib/accounting.ts` and `price_reader.ts`.
 
 ### Optional shared LLM pricing
@@ -202,13 +254,13 @@ Start one loopback server with a separate block for each local controller.
 ```sh
 deno task dashboard --port 4191 --auto-sync \
   --factory app --label App --repo-dir /path/to/app-controller \
-  --factory web --label Web --repo-dir /path/to/web-controller --legacy-port 4192
+  --factory web --label Web --repo-dir /path/to/web-controller --legacy-port 4200
 ```
 
 The first controller opens at the root. Select **Active factory** to keep the same
 section when switching, or bookmark a URL such as `/factory/web/#rollout`.
-The portfolio links directly to each rollout. Legacy ports redirect browser bookmarks
-and continue to serve that factory's API. Machine and Portfolio share an inventory.
+The portfolio links directly to each rollout. A `--legacy-port` redirects browser bookmarks
+and serves that factory's API. Machine and Portfolio share an inventory.
 
 Each factory defaults to `.swamp/sdlc-telemetry.sqlite` under its controller.
 Set `--db`, `--delivery-repos`, and the optional `--watch-root` and
@@ -237,8 +289,9 @@ the previous reads plus writes to current reads. Responses give approximate
 timing. Compaction and other prefix changes can also cause misses. The previous
 tool label is a clue, not causal evidence. First writes on retries or after an
 owner response are counted separately. Mixed or missing lifetimes, unmatched
-sessions and missing transcripts limit coverage. The pilot cohort includes all
-helpers on pilot tickets. Check actual 5-minute and 1-hour writes.
+sessions and missing transcripts limit coverage. Tickets launched
+with Factory Kit's `longHelperTrial` input appear as a separate pilot group,
+which includes all helpers on those tickets. Check actual 5-minute and 1-hour writes.
 
 The catalogue prices rewritten tokens at the observed new lifetime and context
 tier. Extra cost deducts the price of a hit. Missing rates leave a gap in coverage.
@@ -262,7 +315,7 @@ remains the only control that requests changes.
 ## Disk usage and cleanup
 
 Open Machine at `/#resources` or read `GET /api/resources` on any portfolio dashboard.
-The readings cover the same local Mac. Count them once across projects.
+The readings cover the machine running the dashboard. Count them once across projects.
 Only the Machine page requests the full inventory. It refreshes every five
 minutes while visible. Other pages check free space with `GET /api/disk`
 without scanning directories or querying simulators. Machine lists TLC folder
@@ -272,7 +325,7 @@ Age alone does not prove abandonment. Scans of recognised temporary folders
 skip symlinks and stop after 100,000 entries. Partial results are lower bounds.
 
 Device sizes come from read-only `xcrun simctl list devices --json` on macOS.
-Names starting with `factory-` identify candidates for inspection. Append a private `--simulator-prefix custom-ios-` flag per legacy prefix when starting the server. This machine-wide setting only changes the inventory filter.
+Names starting with `factory-` identify candidates for inspection. Add `--simulator-prefix custom-ios-` for each other prefix your projects use. This machine-wide setting only changes the inventory filter.
 The expected device name comes from the record filename. A name match is
 a hint. Only the factory runner can verify a device's creation record. The dashboard
 reads the last successful cleanup timestamps and open simulator record counts

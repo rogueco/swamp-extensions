@@ -5,12 +5,12 @@ import { getRunReplay, queryDashboardSummary, saveRunToSqlite } from "./_lib/sql
 const at = "2026-12-16T12:00:00Z";
 const bug = {
   kind: "bug",
-  id: "stale-selection",
-  model: "Selection",
-  component: "Preferences store",
-  invariant: "SelectionIsCurrent",
-  summary: "Older read clears a newer choice",
-  evidence: "README.md#selection",
+  id: "lost-update",
+  model: "Counter",
+  component: "Shared counter",
+  invariant: "NoLostUpdate",
+  summary: "Two writers read the same value and one increment was lost",
+  evidence: "README.md#counter",
   round: 1,
 };
 const marker = (event: unknown) => "TLC_FINDING " + JSON.stringify(event);

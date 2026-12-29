@@ -45,23 +45,24 @@ python3 -B "$factory/skills/learn-repo/analysis.py" \
   "$factory/skills/analysis/example.json" --out "$factory/.swamp/static-analysis"
 ```
 
-An example for a Go service with a Vue admin application follows.
+This example covers a repository with a Go service and a Vue application.
 
 ```json
 {
   "version": 1,
   "scopes": [
     {
-      "root": ".",
-      "domain": "internal/domain",
-      "shared": ["internal/shared"],
-      "checks": {"gofmt": "block", "domain": "advise", "golangci": "observe"}
+      "root": "services/loans",
+      "domain": "core",
+      "shared": ["core/money", "core/clock"],
+      "checks": {"domain": "block", "golangci": "advise"},
+      "rules": {"golangci/errcheck": "block"}
     },
     {
-      "root": "web/admin",
-      "source": "src",
-      "checks": {"eslint": "advise", "prettier": "observe", "indexed-access": "observe"},
-      "rules": {"eslint/no-debugger": "block"}
+      "root": "apps/catalogue",
+      "source": "app",
+      "checks": {"eslint": "advise", "indexed-access": "advise"},
+      "rules": {"eslint/no-console": "observe"}
     }
   ]
 }
@@ -93,8 +94,22 @@ frontend needed for mandatory final checks. Neither setting runs at discovery.
 Use project CI for specialised installation requirements.
 
 Swift supports `swiftlint`, `swift-format` and the optional `swift-policy`
-heuristics for sleeps, shared API access and concurrency bypasses. Keep the
-heuristics advisory. Run compiler diagnostics in the existing native build.
+heuristics for sleeps in tests, concurrency bypasses and shared API access.
+A profile with `swift-policy` must also state `sharedApi`, beside `version`. This
+example reports each use of `Network.shared` in a file whose name starts with
+`Screen`, as `shared-api`.
+
+```json
+"sharedApi": [{"filePrefix": "Screen", "access": "Network.shared"}]
+```
+
+| `sharedApi` | Effect |
+| --- | --- |
+| A list | Report each listed access in files with that name prefix |
+| `[]` | Turn this rule off on purpose. The other two rules still run |
+| Missing | Stop in every mode with a message that names the key and both options |
+
+Keep the heuristics advisory. Run compiler diagnostics in the existing native build.
 Keep longer dependency and unused-code reviews on the project's maintenance
 schedule. Discovery never uploads a dependency list.
 

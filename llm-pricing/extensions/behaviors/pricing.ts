@@ -124,7 +124,7 @@ function describe(c: Catalogue) {
 /** Refresh public text pricing and query versioned USD estimates without sending usage to providers. */
 export const behavior = {
   type: "@rogueco/llm-pricing",
-  version: "2026.12.27.4",
+  version: "2026.12.29.1",
   globalArguments: Global,
   resources: {
     catalogue: report("Portable versioned price catalogue", Mirror),

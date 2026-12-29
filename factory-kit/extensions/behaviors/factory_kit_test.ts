@@ -1103,13 +1103,13 @@ Deno.test("Codex only uses a completed assistant message as evidence", () => {
 
 Deno.test("the structured ticket supplies missing requirements once, preserving exact group names", () => {
   const criteria = [
-    "Shared path: When signing in, use the same handler.",
-    "Shared path: When signing out, clear the token.",
-    "Session record: When signing in, record the method.",
+    "Overdue notice: When a loan passes its due date, send one email.",
+    "Overdue notice: When the book comes back, stop the emails.",
+    "Fine total: When a week passes, add the weekly charge.",
   ];
   const brief = "Scope\n- " + criteria[0];
   const { ticketGroups, criteriaSupplement } = ticketCoverage(criteria, brief);
-  assertEquals(ticketGroups, ["Shared path", "Session record"]);
+  assertEquals(ticketGroups, ["Overdue notice", "Fine total"]);
   assertEquals(criteriaSupplement.includes(criteria[0]), false);
   for (const item of criteria.slice(1)) assertStringIncludes(criteriaSupplement, item);
   assertEquals(ticketCoverage(criteria, brief + criteriaSupplement).criteriaSupplement, "");

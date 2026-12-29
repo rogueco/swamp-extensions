@@ -34,19 +34,19 @@ function item(key: string, paths: string[] = []): Lease {
 }
 Deno.test("tickets that merge their base again can share a repo and files, but never a ticket or lock", () => {
   const current = (key: string, paths: string[] = []) => ({ ...item(key, paths), base: "main" });
-  const active = current("api-1", ["src/http"]);
+  const active = current("ex-1", ["src/http"]);
   active.scope.locks = ["admin"];
-  checkPeers([active], current("api-2"));
-  checkPeers([current("api-3")], current("api-2"));
-  checkPeers([active], current("api-2", ["src/http/file.go"]));
-  assertThrows(() => checkPeers([active], current("api-1", ["other"])), Error, "duplicate");
-  const locked = current("api-2");
+  checkPeers([active], current("ex-2"));
+  checkPeers([current("ex-3")], current("ex-2"));
+  checkPeers([active], current("ex-2", ["src/http/file.go"]));
+  assertThrows(() => checkPeers([active], current("ex-1", ["other"])), Error, "duplicate");
+  const locked = current("ex-2");
   locked.scope.locks = ["admin"];
   assertThrows(() => checkPeers([active], locked), Error, "lock admin");
   // A run from an older kit loses its reviews when the base moves, so it still needs disjoint files.
-  assertThrows(() => checkPeers([item("api-1")], current("api-2")), Error, "older delivery");
-  assertThrows(() => checkPeers([current("api-1")], item("api-2")), Error, "older delivery");
-  checkPeers([item("api-1", ["src/a"])], current("api-2", ["src/b"]));
+  assertThrows(() => checkPeers([item("ex-1")], current("ex-2")), Error, "older delivery");
+  assertThrows(() => checkPeers([current("ex-1")], item("ex-2")), Error, "older delivery");
+  checkPeers([item("ex-1", ["src/a"])], current("ex-2", ["src/b"]));
 });
 Deno.test("an active ticket's committed, uncommitted and new files are all visible to the launcher", async () => {
   const root = await Deno.realPath(await Deno.makeTempDir());
@@ -61,45 +61,45 @@ Deno.test("an active ticket's committed, uncommitted and new files are all visib
   try {
     const source = root + "/app", tree = root + "/tree";
     await Deno.mkdir(source + "/db/migrations", { recursive: true });
-    await Deno.writeTextFile(source + "/db/migrations/046_init.sql", "");
+    await Deno.writeTextFile(source + "/db/migrations/001_init.sql", "");
     await Deno.writeTextFile(source + "/kept.txt", "one");
     await git(source, "init", "-qb", "main");
     await git(source, "add", "-A");
     await git(source, "commit", "-qm", "base");
-    await git(source, "worktree", "add", "-qb", "factory/api-1", tree);
-    assertEquals(await ticketFiles(source, "api-1", "main"), []);
-    await Deno.writeTextFile(tree + "/db/migrations/047_first.sql", "");
+    await git(source, "worktree", "add", "-qb", "factory/ex-1", tree);
+    assertEquals(await ticketFiles(source, "ex-1", "main"), []);
+    await Deno.writeTextFile(tree + "/db/migrations/002_first.sql", "");
     await git(tree, "add", "-A");
     await git(tree, "commit", "-qm", "work");
     await Deno.writeTextFile(tree + "/kept.txt", "two");
     await Deno.writeTextFile(tree + "/new file.txt", "");
-    const files = await ticketFiles(source, "api-1", "main");
-    assertEquals(files.sort(), ["db/migrations/047_first.sql", "kept.txt", "new file.txt"]);
-    assertEquals(await ticketFiles(source, "api-2", "main"), []);
+    const files = await ticketFiles(source, "ex-1", "main");
+    assertEquals(files.sort(), ["db/migrations/002_first.sql", "kept.txt", "new file.txt"]);
+    assertEquals(await ticketFiles(source, "ex-2", "main"), []);
     // The next database ticket skips a number that exists only on the other branch.
-    const next = item("api-2");
+    const next = item("ex-2");
     allocate(
       { leases: [], numbers: [] },
       next,
-      ["db/migrations/046_init.sql", ...files],
+      ["db/migrations/001_init.sql", ...files],
       [],
       true,
       "",
     );
-    assertEquals(next.scope.migration?.number, 48);
-    await assertRejects(() => ticketFiles(source, "api-1", "missing"));
+    assertEquals(next.scope.migration?.number, 3);
+    await assertRejects(() => ticketFiles(source, "ex-1", "missing"));
   } finally {
     await Deno.remove(root, { recursive: true });
   }
 });
 Deno.test("older runs share a repo only with declared, disjoint files", () => {
-  const active = item("api-1", ["src/http", "Makefile"]);
+  const active = item("ex-1", ["src/http", "Makefile"]);
   active.scope.locks = ["admin"];
-  checkPeers([active], item("api-2", ["src/http2"]));
-  assertThrows(() => checkPeers([active], item("api-2", ["src/HTTP/file.go"])));
-  assertThrows(() => checkPeers([active], item("api-2", ["src"])));
-  assertThrows(() => checkPeers([active], item("api-2")));
-  assertThrows(() => checkPeers([active], item("api-1", ["other"])));
+  checkPeers([active], item("ex-2", ["src/http2"]));
+  assertThrows(() => checkPeers([active], item("ex-2", ["src/HTTP/file.go"])));
+  assertThrows(() => checkPeers([active], item("ex-2", ["src"])));
+  assertThrows(() => checkPeers([active], item("ex-2")));
+  assertThrows(() => checkPeers([active], item("ex-1", ["other"])));
   const other = item("web-1");
   other.repo = "portal";
   checkPeers([active], other);
@@ -111,17 +111,17 @@ Deno.test("older runs share a repo only with declared, disjoint files", () => {
 });
 Deno.test("migration numbering is repository scoped, persistent and checked on actual added files", async () => {
   const state: Registry = { leases: [], numbers: [] };
-  const one = item("api-1", ["db", "app"]), two = item("api-2");
-  const base = ["db/migrations/046_init.sql"];
+  const one = item("ex-1", ["db", "app"]), two = item("ex-2");
+  const base = ["db/migrations/001_init.sql"];
   allocate(state, one, base, [], true, "");
   allocate(state, two, base, [], true, "");
-  assertEquals(one.scope.migration?.number, 47);
-  assertEquals(two.scope.migration?.number, 48);
-  const restart = item("api-1");
-  allocate(state, restart, base, ["db/migrations/047_change.sql"], true, "");
-  assertEquals(restart.scope.migration?.number, 47);
-  assertThrows(() => allocate(state, item("api-3"), base, [], true, "migration, use number 048."));
-  assertThrows(() => allocate(state, item("api-3"), base, [], true, "migration, use number 046."));
+  assertEquals(one.scope.migration?.number, 2);
+  assertEquals(two.scope.migration?.number, 3);
+  const restart = item("ex-1");
+  allocate(state, restart, base, ["db/migrations/002_change.sql"], true, "");
+  assertEquals(restart.scope.migration?.number, 2);
+  assertThrows(() => allocate(state, item("ex-3"), base, [], true, "migration, use number 003."));
+  assertThrows(() => allocate(state, item("ex-3"), base, [], true, "migration, use number 001."));
   const tmp = await Deno.makeTempDir();
   try {
     state.leases.push(one);
@@ -147,8 +147,8 @@ Deno.test("migration numbering is repository scoped, persistent and checked on a
       bindReservation(tmp, { ...launch, deliveryRunId: crypto.randomUUID() })
     );
     const check = (path: string) => checkScope(tmp, one.id, one.item, [path], [path]);
-    await check("db/migrations/047_one.sql");
-    await assertRejects(() => check("db/migrations/048_two.sql"));
+    await check("db/migrations/002_one.sql");
+    await assertRejects(() => check("db/migrations/003_two.sql"));
     await assertRejects(() => check("src/elsewhere.ts"));
     await assertRejects(() => checkScope(tmp, one.id, two.item, [], []));
   } finally {
@@ -202,7 +202,7 @@ Deno.test("the relay binds the saved design, live wait and controller, excluding
   try {
     const runId = crypto.randomUUID(),
       waitId = crypto.randomUUID(),
-      workItem = "portal-1",
+      workItem = "ex-1",
       workflowName = "factory-deliver",
       status = "suspended";
     const row = { runId, workflowName, status, inputs: { workItem } };

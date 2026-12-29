@@ -1776,7 +1776,7 @@ async function createDashboard(factory: Factory) {
     </section>
   </div>
     <section hidden id="resources" class="card formal" aria-label="Disk usage and cleanup">
-      <header><h2>Storage &amp; cleanup</h2><small id="resource-time">Checking this Mac…</small></header>
+      <header><h2>Storage &amp; cleanup</h2><small id="resource-time">Checking this machine…</small></header>
       <p class="machine-note">One inventory shared by all factories on this machine. Age and names are clues only. Check the owning run before removing anything.</p>
       <div id="resource-summary" class="resource-grid"></div>
       <small id="resource-alert" role="status"></small>
@@ -1795,7 +1795,7 @@ async function createDashboard(factory: Factory) {
       <small>Factory choices count approved recommendations. Escalations count designs referred to the owner outside Guided. Revisions and rejections count explicit responses. Wait runs from the saved note to the recorded response, including resume time. Costs cover priced calls only. Review revisions and reported TLC bugs use runs with corresponding evidence. Production defects are untracked. Design Only is excluded.</small>
       <div class="numbers" id="follow-up"></div>
       <small id="follow-up-coverage"></small>
-      <h3 style="margin-top:18px">First ten deliveries after the upgrade</h3>
+      <h3 style="margin-top:18px">First ten deliveries on the current workflow</h3>
       <div id="adoption-study" class="ops-grid"></div>
       <small id="study-coverage"></small>
       <details id="delivery-history"><summary>Verification and delivery outcomes</summary>
@@ -2061,7 +2061,7 @@ async function load() {
         '<div class="slice-strip" style="margin-bottom:0;">' +
           (ev.autonomousCompletion ? (
             '<div class="slice-card" style="border-color:rgba(110,231,183,0.45);">' +
-              '<div class="slice-role"><span>★ Autonomous Ticket Delivery</span>' + tip("North Star KPI: % of unique tickets with authoritative pr-ready evidence and zero post-workflow recovery. Legacy runs without finalize-delivery are shown separately.") + '</div>' +
+              '<div class="slice-role"><span>★ Autonomous Ticket Delivery</span>' + tip("% of unique tickets with authoritative pr-ready evidence and zero post-workflow recovery. Legacy runs without finalize-delivery are shown separately.") + '</div>' +
               '<div style="font-size:18px;font-weight:700;color:var(--accent);margin:3px 0;">' + (ev.autonomousCompletion.uniqueTickets > 0 ? ev.autonomousCompletion.ticketRatePct + '%' : '—') + ' <span style="font-size:12px;color:var(--muted);">(' + (ev.autonomousCompletion.autonomousTickets ?? 0) + '/' + (ev.autonomousCompletion.uniqueTickets ?? 0) + ' tickets' + (ev.autonomousCompletion.legacyUnverifiedRuns ? ' · ' + ev.autonomousCompletion.legacyUnverifiedRuns + ' legacy' : '') + ')</span></div>' +
               '<div class="slice-meta">Auto: ' + fmtUsd(ev.autonomousCompletion.automatedCostUsd) + ' · Post-WF: ' + fmtUsd(ev.autonomousCompletion.postWorkflowCostUsd) + ' (' + ev.autonomousCompletion.postWorkflowCalls + ' calls)</div>' +
             '</div>'
@@ -2095,17 +2095,17 @@ async function load() {
             const sm = te.smallTickets;
             const smBetter = sm.earlyAvgCostUsd != null && sm.recentAvgCostUsd != null && sm.recentAvgCostUsd <= sm.earlyAvgCostUsd;
             return '<div class="slice-card">' +
-              '<div class="slice-role"><span>Lead Cache &amp; Turns Eval</span>' + tip("Tracks whether Lead recon-subagent & parallel-read discipline lowered average cache reads (M) and tool turns (earlier calls vs. last 3).") + '</div>' +
+              '<div class="slice-role"><span>Lead Cache &amp; Turns Eval</span>' + tip("Average cache reads (M) and tool turns for Lead calls. Compares earlier calls with recent calls.") + '</div>' +
               '<div style="font-size:18px;font-weight:700;color:' + (leadBetter ? 'var(--accent)' : 'var(--amber)') + ';margin:3px 0;">' + fmtCrShift(te.lead.earlyAvgCrM, te.lead.recentAvgCrM) + '</div>' +
               '<div class="slice-meta">' + fmtTurnShift(te.lead.earlyAvgTurns, te.lead.recentAvgTurns, te.lead.targetTurns) + '</div>' +
             '</div>' +
             '<div class="slice-card">' +
-              '<div class="slice-role"><span>Build Cache &amp; Turns Eval</span>' + tip("Tracks whether batched edits & quiet test logs lowered average implementer cache reads (M) and tool turns (earlier calls vs. last 3).") + '</div>' +
+              '<div class="slice-role"><span>Build Cache &amp; Turns Eval</span>' + tip("Average cache reads (M) and tool turns for implementer calls. Compares earlier calls with recent calls.") + '</div>' +
               '<div style="font-size:18px;font-weight:700;color:' + (implBetter ? 'var(--accent)' : 'var(--amber)') + ';margin:3px 0;">' + fmtCrShift(te.implementer.earlyAvgCrM, te.implementer.recentAvgCrM) + '</div>' +
               '<div class="slice-meta">' + fmtTurnShift(te.implementer.earlyAvgTurns, te.implementer.recentAvgTurns, te.implementer.targetTurns) + '</div>' +
             '</div>' +
             '<div class="slice-card">' +
-              '<div class="slice-role"><span>Small-Ticket Single-Pass Eval</span>' + tip("Tracks whether skipping Phase 2 on small tickets lowered average cost & cache reads on small complexity runs.") + '</div>' +
+              '<div class="slice-role"><span>Small-Ticket Single-Pass Eval</span>' + tip("Average cost and cache reads on small complexity runs, earlier runs vs. recent runs.") + '</div>' +
               '<div style="font-size:18px;font-weight:700;color:' + (smBetter ? 'var(--accent)' : 'var(--blue)') + ';margin:3px 0;">' + (sm.earlyAvgCostUsd != null && sm.recentAvgCostUsd != null ? fmtUsd(sm.earlyAvgCostUsd) + ' → ' + fmtUsd(sm.recentAvgCostUsd) : fmtUsd(sm.recentAvgCostUsd)) + '</div>' +
               '<div class="slice-meta">CR: ' + fmtCrShift(sm.earlyAvgCrM, sm.recentAvgCrM) + ' (' + sm.count + ' small runs)</div>' +
             '</div>';

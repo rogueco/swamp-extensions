@@ -46,12 +46,15 @@ def published(name):
 
 
 def decide(version, latest, target):
-    """A version moves up through channels by promotion, and is only ever pushed once."""
+    """A version moves up through channels by promotion, and is only ever pushed once.
+
+    New versions never go straight to stable, where everyone would get them untried.
+    """
     on = [CHANNELS.index(channel) for channel, value in latest.items() if value == version]
     if on:
         return "promote" if max(on) < CHANNELS.index(target) else "skip"
     newest = max(map(order, latest.values()), default=())
-    return "push" if order(version) > newest else "skip"
+    return "push" if order(version) > newest and target != "stable" else "skip"
 
 
 def unpublished(root):

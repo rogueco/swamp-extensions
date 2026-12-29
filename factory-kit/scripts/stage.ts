@@ -50,9 +50,8 @@ const assets: Record<string, string[]> = {
     "betterleaks.py",
     "factory.py",
     "sample.py",
-    "squeeze.json",
-    "hub-report-run.sh",
-    "hub_report.py",
+    "lifecycle.json",
+    "run_summary.py",
     "price_reader.ts",
     "accounting.ts",
     "usage.ts",
@@ -140,7 +139,7 @@ const launchers = [
   "scripts/factory.ts",
   "scripts/setup.ts",
   "scripts/orchestrate.ts",
-  "scripts/squeeze.ts",
+  "scripts/ticket.ts",
   "scripts/coordination.ts",
 ];
 for (const file of launchers) {

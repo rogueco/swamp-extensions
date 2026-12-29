@@ -1,3 +1,7 @@
+# 2026.12.29.1
+
+Documentation wording only. Prices, estimates, reviews and catalogue files are unchanged.
+
 # 2026.12.27.4
 
 Preserves exact rates under review and scopes refresh and proposal warnings to their observation dates.

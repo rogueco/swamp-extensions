@@ -15,8 +15,14 @@ delivery:
   longHelperCacheTrial: []
   advisoryEquivalentUsd: 15
   formalBudgetSeconds: 1800
+# To check tickets with your own tracker, see docs/ticket-sources.md.
+# tickets:
+#   workRoot: work
+#   source: integrations/example/source.sh
+# rollout: {manifest: rollout.yaml, resolveBranches: true}
 targets:
   - name: api
+    # project: EX # The start of this target's ticket keys, for the ticket launcher.
     kind: backend
     repoPath: ../example-api
     baseBranch: main

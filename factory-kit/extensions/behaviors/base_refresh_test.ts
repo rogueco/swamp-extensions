@@ -44,7 +44,7 @@ async function delivery(
     await git(other, "push", "-q", "origin", "main");
     await git(root, "clone", "-q", remote, source);
     await identify(source);
-    await git(source, "worktree", "add", "-qb", "factory/api-1", tree, "origin/main");
+    await git(source, "worktree", "add", "-qb", "factory/ex-1", tree, "origin/main");
     await Deno.writeTextFile(tree + "/shared.txt", lines("ticket", "last"));
     await git(tree, "commit", "-qam", "ticket");
     const land = async (file: string, text: string) => {
@@ -59,7 +59,7 @@ async function delivery(
   }
 }
 const args = (workingDir: string) => ({
-  workItem: "api-1",
+  workItem: "ex-1",
   workingDir,
   sourceBase: "main",
   sourceRemote: "origin",
@@ -120,7 +120,7 @@ Deno.test("a conflict restores the branch and fails a named, repairable check un
     assertEquals(await git(tree, "status", "--porcelain"), "");
     const check = async (requireCurrentBase: boolean) => {
       const report = await runGates({
-        workItem: "api-1",
+        workItem: "ex-1",
         workingDir: tree,
         diffBase: "origin/main",
         requireCurrentBase,

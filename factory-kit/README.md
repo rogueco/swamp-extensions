@@ -20,8 +20,8 @@ to see a priced example and replay without agent logins.
 checkout, choose checks and take a small change through Guided delivery.
 Swamp's default [local storage](docs/storage.md) works out of the box.
 
-[Squeeze launching and multi-ticket rollouts](docs/development.md#optional-squeeze-and-rollout-support)
-are optional controller features. See [verification](docs/verification.md) for
+[Multi-ticket rollouts](docs/development.md#ticket-launcher-and-rollouts) and
+[checks against your own tracker](docs/ticket-sources.md) are optional. See [verification](docs/verification.md) for
 the shared iOS runner.
 
 ## Install a registry release
@@ -67,7 +67,7 @@ a run. Keep private data out of tickets, screenshots and commit history.
 | Swamp and local tools | Controller resources, Git worktrees, local agent histories and caches can persist after delivery. Protect the datastore and its backups. Apply your retention policy to each. Draft text is stored under `.swamp/factory-pr/` in the controller. |
 | GitHub Copilot | The optional Copilot method sends the prompt and any supplied diff to Copilot. Keep `readOnly` enabled. Disabling it gives the CLI `--allow-all-tools`. |
 | GitHub | Full Delivery can publish verified commits and draft PR text to the configured repository. Choose Guided for manual publication. Secret scanning cannot detect all business or personal information in text or images. |
-| Optional tools | Squeeze requires separately supplied hub integrations. Opt-in reports include run and branch identifiers, steps, usage, costs, supervisor estimates, verified commit, outcome score and, for verified approvals, the acceptance criteria text. The improvement advisor defaults to off. Its optional OpenAI mode sends detector IDs, built-in titles and aggregate counts with a process-provided key. |
+| Optional tools | A [ticket source](docs/ticket-sources.md) and a lifecycle reporter are your own code, and neither is set by default. Both run with your own permissions. The reporter can read the run summary: run and branch identifiers, the full inputs including the brief, job statuses, usage, costs, supervisor estimates, the verified commit and the review score. Check where it sends them. The improvement advisor defaults to off. Its optional OpenAI mode sends detector IDs, built-in titles and aggregate counts with a process-provided key. |
 
 For CLI review install and authenticate the selected provider tools, including
 `agy` for Antigravity. Keep credentials in the relevant vault or CLI credential
@@ -159,7 +159,7 @@ and repeats every required review if the commit changed. Outstanding findings
 after that round block publication. For recovery steps see [Build and repair](skills/converge-loop/SKILL.md).
 
 See [cost coverage](docs/development.md#cost-coverage) for per-ticket API
-estimates, supervising session attribution and Squeeze reporting.
+estimates, supervising session attribution and run summaries.
 
 ## Verify and publish
 

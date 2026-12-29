@@ -49,7 +49,7 @@ Deno.test("template data is encoded once and only HTTPS PR links survive", () =>
 });
 
 Deno.test("a private dashboard requires its launch credential for reads and sync", () => {
-  const host = "127.0.0.1:4191";
+  const host = "127.0.0.1:8100";
   const origin = "http://" + host;
   const password = crypto.randomUUID();
   for (const method of ["POST", "GET"]) {
@@ -59,13 +59,13 @@ Deno.test("a private dashboard requires its launch credential for reads and sync
         method,
         headers: { host, origin, "x-dashboard-sync": "1", authorization },
       });
-    assertEquals(guard(request(""), path, 4191, password)?.status, 401);
+    assertEquals(guard(request(""), path, 8100, password)?.status, 401);
     assertEquals(
-      guard(request("Basic " + btoa("factory:wrong")), path, 4191, password)?.status,
+      guard(request("Basic " + btoa("factory:wrong")), path, 8100, password)?.status,
       401,
     );
     assertEquals(
-      guard(request("Basic " + btoa("factory:" + password)), path, 4191, password),
+      guard(request("Basic " + btoa("factory:" + password)), path, 8100, password),
       null,
     );
   }

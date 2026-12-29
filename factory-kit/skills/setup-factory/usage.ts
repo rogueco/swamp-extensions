@@ -1,4 +1,4 @@
-// Offline Squeeze report projection. Read only the explicitly configured
+// Offline cost projection for a run summary. Read only the explicitly configured
 // catalogue and controller session directory. Return numeric summaries only.
 import { Catalogue } from "./price_reader.ts";
 import { costIndex, costs, type Row, type RunRef, supervisorReader } from "./accounting.ts";

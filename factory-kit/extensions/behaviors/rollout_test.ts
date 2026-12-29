@@ -17,51 +17,48 @@ defaults:
   lane: design-gate
   unlockOn: merged
 targets:
-  api:
-    repoPath: /tmp/example-api
+  library:
+    repoPath: /tmp/example-library
     baseBranch: main
-  web:
-    repoPath: /tmp/example-web
+  kiosk:
+    repoPath: /tmp/example-kiosk
 nodes:
-  - id: A0
-    title: Baseline fixtures
-    target: api
-  - id: A1
-    title: Schema expansion
-    target: api
-    dependsOn: [A0]
-    locks: [api:migrations]
-  - id: A2
-    title: Inbox API
-    target: api
-    dependsOn: [A1]
-    locks: [api:inbox, api:migrations]
-  - id: A3
-    title: Document search
-    target: api
-    dependsOn: [A1]
-    locks: [api:documents]
-  - id: A4
-    title: Report scheduling
-    target: api
-    dependsOn: [A1]
-    locks: [api:reports, api:migrations]
-  - id: G1
-    title: API release gate
+  - id: loans
+    title: Record loans
+    target: library
+    locks: [library:loans]
+  - id: shelves
+    title: List shelves
+    target: library
+  - id: fines
+    title: Charge for late returns
+    target: library
+    dependsOn: [loans]
+    locks: [library:loans, library:email]
+  - id: holds
+    title: Reserve a book
+    target: library
+    dependsOn: [loans, shelves]
+    locks: [library:email]
+  - id: labels
+    title: Print shelf labels
+    target: library
+    dependsOn: [shelves]
+  - id: opening
+    title: Open the kiosk
     type: gate
-    dependsOn: [A2, A3, A4]
+    dependsOn: [fines, holds]
     checklist:
-      - Freeze OpenAPI contract
-      - Observe 24h in prod
-  - id: W1
-    title: Invite links
-    target: web
-    dependsOn: [G1]
-  - id: W2
-    title: Stacked web slice
-    target: web
-    dependsOn: [W1]
-    stackOn: W1
+      - Try a loan at the desk
+  - id: returns
+    title: Return a book
+    target: kiosk
+    dependsOn: [opening]
+  - id: receipts
+    title: Print a receipt
+    target: kiosk
+    dependsOn: [returns]
+    stackOn: returns
 `;
 
 function makeState(
@@ -84,14 +81,16 @@ Deno.test("parseRolloutManifest validates DAG and computes topological waves", (
   assertEquals(validation.errors, []);
 
   const waves = computeWaves(manifest);
-  assertEquals(waves.get("A0"), 0);
-  assertEquals(waves.get("A1"), 1);
-  assertEquals(waves.get("A2"), 2);
-  assertEquals(waves.get("A3"), 2);
-  assertEquals(waves.get("A4"), 2);
-  assertEquals(waves.get("G1"), 3);
-  assertEquals(waves.get("W1"), 4);
-  assertEquals(waves.get("W2"), 5);
+  assertEquals(Object.fromEntries(waves), {
+    loans: 0,
+    shelves: 0,
+    fines: 1,
+    holds: 1,
+    labels: 1,
+    opening: 2,
+    returns: 3,
+    receipts: 4,
+  });
 });
 
 Deno.test("validateRolloutDag rejects dependency cycles and excessive stack depth", () => {
@@ -131,58 +130,58 @@ nodes:
 Deno.test("computeDispatchPlan enforces Blackboard locks while running unlocked siblings in parallel", () => {
   const { manifest } = parseRolloutManifest(SAMPLE_YAML);
   const states = new Map<string, NodeRuntimeState>([
-    ["A0", makeState("A0", "merged", { costUsd: 8 })],
-    ["A1", makeState("A1", "merged", { costUsd: 12 })],
+    ["loans", makeState("loans", "merged", { costUsd: 8 })],
+    ["shelves", makeState("shelves", "merged", { costUsd: 12 })],
   ]);
 
   const plan = computeDispatchPlan(manifest, states);
-  assertEquals(plan.ticketsToDispatch.map((t) => t.node.id), ["A2", "A3"]);
-  assertEquals(plan.blockedByLocks.map((b) => b.nodeId), ["A4"]);
-  assertEquals(plan.blockedByLocks[0].waitingOn["api:migrations"], "A2");
+  assertEquals(plan.ticketsToDispatch.map((t) => t.node.id), ["fines", "labels"]);
+  assertEquals(plan.blockedByLocks.map((b) => b.nodeId), ["holds"]);
+  assertEquals(plan.blockedByLocks[0].waitingOn["library:email"], "fines");
 });
 
 Deno.test("computeDispatchPlan opens human gate without auto-passing and blocks downstream", () => {
   const { manifest } = parseRolloutManifest(SAMPLE_YAML);
   const states = new Map<string, NodeRuntimeState>([
-    ["A0", makeState("A0", "merged")],
-    ["A1", makeState("A1", "merged")],
-    ["A2", makeState("A2", "merged")],
-    ["A3", makeState("A3", "merged")],
-    ["A4", makeState("A4", "merged")],
+    ["loans", makeState("loans", "merged")],
+    ["shelves", makeState("shelves", "merged")],
+    ["fines", makeState("fines", "merged")],
+    ["holds", makeState("holds", "merged")],
+    ["labels", makeState("labels", "merged")],
   ]);
 
   const plan = computeDispatchPlan(manifest, states);
-  assertEquals(plan.gatesToOpen.map((g) => g.id), ["G1"]);
+  assertEquals(plan.gatesToOpen.map((g) => g.id), ["opening"]);
   assertEquals(plan.ticketsToDispatch.length, 0);
 
-  states.set("G1", makeState("G1", "gate-passed"));
+  states.set("opening", makeState("opening", "gate-passed"));
   const afterGate = computeDispatchPlan(manifest, states);
-  assertEquals(afterGate.ticketsToDispatch.map((t) => t.node.id), ["W1"]);
+  assertEquals(afterGate.ticketsToDispatch.map((t) => t.node.id), ["returns"]);
 });
 
 Deno.test("computeDispatchPlan supports stacked PRs unlocking on pr-ready and respects budget cap", () => {
   const { manifest } = parseRolloutManifest(SAMPLE_YAML);
   const states = new Map<string, NodeRuntimeState>([
-    ["A0", makeState("A0", "merged", { costUsd: 10 })],
-    ["A1", makeState("A1", "merged", { costUsd: 10 })],
-    ["A2", makeState("A2", "merged", { costUsd: 10 })],
-    ["A3", makeState("A3", "merged", { costUsd: 10 })],
-    ["A4", makeState("A4", "merged", { costUsd: 10 })],
-    ["G1", makeState("G1", "gate-passed")],
-    ["W1", makeState("W1", "pr-ready", { branch: "factory/w1", costUsd: 12 })],
+    ["loans", makeState("loans", "merged", { costUsd: 10 })],
+    ["shelves", makeState("shelves", "merged", { costUsd: 10 })],
+    ["fines", makeState("fines", "merged", { costUsd: 10 })],
+    ["holds", makeState("holds", "merged", { costUsd: 10 })],
+    ["labels", makeState("labels", "merged", { costUsd: 10 })],
+    ["opening", makeState("opening", "gate-passed")],
+    ["returns", makeState("returns", "pr-ready", { branch: "factory/ex-7", costUsd: 12 })],
   ]);
 
   const plan = computeDispatchPlan(manifest, states);
-  assertEquals(plan.ticketsToDispatch.map((t) => t.node.id), ["W2"]);
-  assertEquals(plan.ticketsToDispatch[0].baseBranch, "factory/w1");
+  assertEquals(plan.ticketsToDispatch.map((t) => t.node.id), ["receipts"]);
+  assertEquals(plan.ticketsToDispatch[0].baseBranch, "factory/ex-7");
 
-  states.set("W1", makeState("W1", "pr-ready", { branch: "factory/w1", costUsd: 60 }));
+  states.set("returns", makeState("returns", "pr-ready", { branch: "factory/ex-7", costUsd: 60 }));
   const overBudget = computeDispatchPlan(manifest, states);
   assertEquals(overBudget.budgetExceeded, true);
   assertEquals(overBudget.ticketsToDispatch.length, 0);
 
   // A reservation can exceed the budget before actual spend reaches the cap.
-  states.set("W1", makeState("W1", "pr-ready", { branch: "factory/w1", costUsd: 49 }));
+  states.set("returns", makeState("returns", "pr-ready", { branch: "factory/ex-7", costUsd: 49 }));
   const nearCap = computeDispatchPlan(manifest, states);
   assertEquals(nearCap.budgetExceeded, false);
   assertEquals(nearCap.ticketsToDispatch.length, 0);
@@ -219,7 +218,7 @@ nodes:
   assertEquals(largePlan.ticketsToDispatch.length, 0);
 });
 
-Deno.test("an unbound Squeeze rollout cannot open gates or reserve a partial batch", () => {
+Deno.test("an unbound rollout cannot open gates or reserve a partial batch", () => {
   const { manifest } = parseRolloutManifest(`
 name: example
 requireTicketRefs: true

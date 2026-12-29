@@ -225,7 +225,7 @@ export function rollupRunTelemetry(raw: z.input<typeof FinalizeRunInput>) {
     };
   });
 
-  // Aggregate by (provider, model) — compatible with standard `byModel` envelopes plus Google support.
+  // Aggregate by (provider, model). The same model name can be served by different providers.
   const byModelMap = new Map<
     string,
     {

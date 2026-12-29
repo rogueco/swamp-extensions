@@ -20,12 +20,12 @@ put one plain line like the following in the design note, with the actual names
 and every agreed config and fault. Keep the whole JSON object on that line.
 
 ```text
-FORMAL_MODEL {"id":"example","module":"Example","paths":["src/Inbox.swift"],"configs":["Example"],"mutations":[{"config":"mutations/LateReply","invariant":"AccountIsolation"}]}
+FORMAL_MODEL {"id":"counter","module":"Counter","paths":["src/Counter.swift"],"configs":["Counter"],"mutations":[{"config":"mutations/SkipLock","invariant":"NoLostUpdate"}]}
 ```
 
-The builder implements the approved `docs/formal/example/Example.tla`,
-`Example.cfg` and `mutations/LateReply.cfg` and commits the same JSON without
-the prefix as `docs/formal/example/factory-model.json` for future changes.
+The builder implements the approved `docs/formal/counter/Counter.tla`,
+`Counter.cfg` and `mutations/SkipLock.cfg` and commits the same JSON without
+the prefix as `docs/formal/counter/factory-model.json` for future changes.
 Name the production files and shared dependencies that could break the rule.
 Use a trailing slash for a directory. A fault for a single temporal property
 sets `"temporal":true`. Keep bespoke multi-module runners in trusted workflow gates.
@@ -115,8 +115,7 @@ assumptions, elapsed time and mutation results. Revisit the mapping when a
 dependency changes. State what remains outside the model.
 
 Explain counterexamples as a sequence of application events. Where a state
-diagram helps, use the available statechart skill to render `chart.mmd` with
-up to 20 arrows for the design note and PR.
+diagram helps, draw one in Mermaid with up to 20 arrows for the design note and PR.
 
 ## Report discoveries to the local telemetry dashboard
 
@@ -126,7 +125,7 @@ In your final agent output include one unindented line per confirmed root cause.
 Use the following format, replacing every example value with actual evidence.
 
 ```text
-TLC_FINDING {"kind":"bug","id":"stale-reply","model":"Session","component":"Account switch","invariant":"ReplyIsCurrent","summary":"A delayed reply updated the next account.","evidence":"docs/formal/session/README.md#trace-1","round":1,"fix":"abc1234"}
+TLC_FINDING {"kind":"bug","id":"lost-update","model":"Counter","component":"Shared counter","invariant":"NoLostUpdate","summary":"Two writers read the same value and one increment was lost.","evidence":"docs/formal/counter/README.md#trace-1","round":1,"fix":"abc1234"}
 ```
 
 Reuse the same id across retries and later fixes on the ticket. Omit fix until

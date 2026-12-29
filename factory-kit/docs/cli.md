@@ -187,7 +187,7 @@ run `factory deliver APP-12 --confirm-spend`. This can spend model credits. Full
 publish a verified branch and draft PR. Guided delivery waits for design
 approval and manual publication. Follow the [decision and publication
 steps](first-ticket.md#review-a-waiting-design).
-Squeeze targets retain their separate launcher and safeguards.
+Rollout tickets and targets with a ticket source use [the ticket launcher](ticket-sources.md).
 
 ## Upgrade or recover
 

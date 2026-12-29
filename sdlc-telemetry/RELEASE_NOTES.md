@@ -1,3 +1,7 @@
+# 2026.12.29.1
+
+The webhook sends one documented payload for each `exportScope`, and `format` accepts `generic` only. Full export still needs `exportScope: full`. The dashboard guide adds a sample-data walkthrough and a list of every option.
+
 # 2026.12.28.2
 
 Show archived rollout plans separately. Keep historical ticket states and recorded costs without counting retired decisions or applying live ticket updates to them.

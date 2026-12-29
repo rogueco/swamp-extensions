@@ -576,7 +576,7 @@ async function recordReview(
 /** Swamp delivery behavior for ticket validation, review, verification and PR evidence. */
 export const model = {
   type: "@rogueco/factory-kit/delivery",
-  version: "2026.12.29.2",
+  version: "2026.12.29.3",
   globalArguments: z.object({
     projectName: z.string().default("default"),
     /** Optional Google Gemini API key supplied via a Swamp vault for Stage 04/05 cross-provider calls. */
@@ -852,7 +852,7 @@ export const model = {
       ) => {
         const unattended = args.lane === "full-delivery" && !!args.restartFrom;
         if (unattended && !args.reservationId) {
-          throw Error("Restart requires fresh approval or a validated Squeeze launch");
+          throw Error("Restart requires fresh approval or a launcher reservation");
         }
         if (args.reservationId) {
           if (
