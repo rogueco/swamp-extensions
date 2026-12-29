@@ -16,6 +16,7 @@ AutoAcceptRevision RevisionRequiresOwner
 PromptFullDelivery UnattendedFullDelivery
 LaunchMovedReview ReviewStartsOnPinnedHead
 ReuseStaleSeat AllSeatsOnVerifiedHead
+KeepReviewAfterMerge AllSeatsOnVerifiedHead
 PushByBranch PushUsesVerifiedHead
 SkipProtectedXS ProtectedXSReviewed
 AutoAcceptMaterial MaterialRequiresOwner

@@ -127,9 +127,12 @@ dependency lockfiles are excluded only from these size thresholds. The gate
 receipt reports the full file and line counts and effective complexity. Size alone
 does not require a formal model.
 
-A review is bound to the exact base tip as well as the change. If a fetch moves
-the tracked base during a publication wait, refresh the reviews and checks
-against the new base. An unchanged PR head alone cannot renew the evidence.
+A review is bound to its commit and to the base it was compared with. It still
+counts after the base moves forward, provided the newer base changes none of the
+ticket's files. If it does change one, or its history was rewritten, repeat the
+reviews and checks against the new base. An unchanged PR head alone cannot renew
+the evidence. The pull request's own CI should test the merged result, because
+separate files can still affect each other.
 Run builders without publishing credentials and enforce branch protections.
 Tool restrictions cannot isolate an agent with shell and filesystem access.
 

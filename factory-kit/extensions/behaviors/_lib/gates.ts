@@ -146,7 +146,8 @@ export function evaluateGates(raw: z.input<typeof EvaluateGatesInput>): GateEval
           id: r.id,
           kind: r.kind,
           reason: r.summary &&
-              (r.id === "factory-static" || r.kind === "tla" || r.kind === "test" ||
+              (r.id === "factory-static" || r.id === "base-current" || r.kind === "tla" ||
+                r.kind === "test" ||
                 r.summary.startsWith("Formal "))
             ? r.summary
             : `exited with code ${r.exitCode ?? "null"}`,

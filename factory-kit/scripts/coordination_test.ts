@@ -16,6 +16,7 @@ import {
   pendingDesign,
   progress,
   progressSummary,
+  ticketFiles,
 } from "./coordination.ts";
 import { computeDispatchPlan, parseRolloutManifest } from "../extensions/behaviors/_lib/rollout.ts";
 
@@ -31,7 +32,67 @@ function item(key: string, paths: string[] = []): Lease {
     readOnly: false,
   };
 }
-Deno.test("declared disjoint writers can share a repo, undeclared work and overlapping scopes cannot", () => {
+Deno.test("tickets that merge their base again can share a repo and files, but never a ticket or lock", () => {
+  const current = (key: string, paths: string[] = []) => ({ ...item(key, paths), base: "main" });
+  const active = current("api-1", ["src/http"]);
+  active.scope.locks = ["admin"];
+  checkPeers([active], current("api-2"));
+  checkPeers([current("api-3")], current("api-2"));
+  checkPeers([active], current("api-2", ["src/http/file.go"]));
+  assertThrows(() => checkPeers([active], current("api-1", ["other"])), Error, "duplicate");
+  const locked = current("api-2");
+  locked.scope.locks = ["admin"];
+  assertThrows(() => checkPeers([active], locked), Error, "lock admin");
+  // A run from an older kit loses its reviews when the base moves, so it still needs disjoint files.
+  assertThrows(() => checkPeers([item("api-1")], current("api-2")), Error, "older delivery");
+  assertThrows(() => checkPeers([current("api-1")], item("api-2")), Error, "older delivery");
+  checkPeers([item("api-1", ["src/a"])], current("api-2", ["src/b"]));
+});
+Deno.test("an active ticket's committed, uncommitted and new files are all visible to the launcher", async () => {
+  const root = await Deno.realPath(await Deno.makeTempDir());
+  const git = async (cwd: string, ...args: string[]) => {
+    const out = await new Deno.Command("git", {
+      cwd,
+      args: ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args],
+      stderr: "null",
+    }).output();
+    assertEquals(out.success, true, args.join(" "));
+  };
+  try {
+    const source = root + "/app", tree = root + "/tree";
+    await Deno.mkdir(source + "/db/migrations", { recursive: true });
+    await Deno.writeTextFile(source + "/db/migrations/046_init.sql", "");
+    await Deno.writeTextFile(source + "/kept.txt", "one");
+    await git(source, "init", "-qb", "main");
+    await git(source, "add", "-A");
+    await git(source, "commit", "-qm", "base");
+    await git(source, "worktree", "add", "-qb", "factory/api-1", tree);
+    assertEquals(await ticketFiles(source, "api-1", "main"), []);
+    await Deno.writeTextFile(tree + "/db/migrations/047_first.sql", "");
+    await git(tree, "add", "-A");
+    await git(tree, "commit", "-qm", "work");
+    await Deno.writeTextFile(tree + "/kept.txt", "two");
+    await Deno.writeTextFile(tree + "/new file.txt", "");
+    const files = await ticketFiles(source, "api-1", "main");
+    assertEquals(files.sort(), ["db/migrations/047_first.sql", "kept.txt", "new file.txt"]);
+    assertEquals(await ticketFiles(source, "api-2", "main"), []);
+    // The next database ticket skips a number that exists only on the other branch.
+    const next = item("api-2");
+    allocate(
+      { leases: [], numbers: [] },
+      next,
+      ["db/migrations/046_init.sql", ...files],
+      [],
+      true,
+      "",
+    );
+    assertEquals(next.scope.migration?.number, 48);
+    await assertRejects(() => ticketFiles(source, "api-1", "missing"));
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+Deno.test("older runs share a repo only with declared, disjoint files", () => {
   const active = item("api-1", ["src/http", "Makefile"]);
   active.scope.locks = ["admin"];
   checkPeers([active], item("api-2", ["src/http2"]));

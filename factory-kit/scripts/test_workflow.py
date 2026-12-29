@@ -25,6 +25,24 @@ export const model = {
       readOnly:z.boolean()}).passthrough(),
     execute: async (a,c) => {
       const workItem = a.workingDir.split("/").pop();
+      const git=async(cwd,...args)=>{
+        const r=await new Deno.Command("git",{cwd,args}).output();
+        if(!r.success)throw Error("Fixture git failed: "+args[0]);
+        return new TextDecoder().decode(r.stdout).trim();
+      };
+      // Another ticket merges a change to the same file while this one is active.
+      const land=async(tree,from,to)=>{
+        const source=(await git(tree,"rev-parse","--path-format=absolute","--git-common-dir")).replace(/\/\.git$/,"");
+        const text=await Deno.readTextFile(source+"/shared.txt");
+        if(!text.includes(from))return;
+        await Deno.writeTextFile(source+"/shared.txt",text.replace(from,to));
+        await git(source,"commit","-qam","another ticket");
+      };
+      if(!a.readOnly&&workItem==="base-conflict"&&a.prompt.includes("base-current")){
+        if(!a.prompt.includes("Merge main into this branch")||!a.prompt.includes("shared.txt"))throw Error("Missing merge instruction");
+        await git(a.workingDir,"merge","-q","-X","ours","-m","keep both","main");
+        return {dataHandles:[await c.writeResource("answer","fixture",{exitCode:0,output:"Merged\nEscalation: none"})]};
+      }
       const scannerFixture="npm_"+"abc7FghA9p8dzyX1WQ2eV9bk82wg7zvaAh04";
       if(!a.readOnly){
         if(a.prompt.includes("Stage assignment")){
@@ -36,6 +54,10 @@ export const model = {
         const path=risk?"worker.ts":"note.txt";
         const repair=["repair","repair-choice","blocked-review","standin-security"].includes(workItem)&&await Deno.stat(a.workingDir+"/note.txt").then(()=>true,()=>false);
         await Deno.writeTextFile(a.workingDir+"/"+path,risk?"handleLateReply()":workItem.endsWith("unsafe-code")?scannerFixture:(workItem.startsWith("sql")||workItem==="auto-sql")?'psql --dbname=prod -c "DROP TABLE customers"' :repair?workItem+"-fixed\n":workItem+"\n");
+        if(workItem.startsWith("base-")){
+          const file=a.workingDir+"/shared.txt";
+          await Deno.writeTextFile(file,(await Deno.readTextFile(file)).replace("first","ticket"));
+        }
         if(workItem==="full"||workItem==="update"){
           await Deno.writeFile(a.workingDir+"/uat.png",Uint8Array.fromBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="));
         }
@@ -48,10 +70,13 @@ export const model = {
           const r=await new Deno.Command("git",{cwd:a.workingDir,args}).output();
           if(!r.success)throw Error("Fixture commit failed");
         }
+        if(workItem==="base-merged")await land(a.workingDir,"last","other");
+        if(workItem==="base-conflict")await land(a.workingDir,"first","rival");
       }
       const reviewing=a.prompt.includes("Review only the detached snapshot");
       if(reviewing && (!a.prompt.includes("Authorized design (")|| !a.prompt.includes("Decisions and reasons")||!a.prompt.includes("NotificationLane")))throw Error("Missing approved design");
       const content=reviewing?(await Deno.readTextFile(a.workingDir+"/note.txt")).trim():"";
+      if(content==="base-late")await land(await git(a.workingDir,"config","remote.origin.url"),"last","other");
       if(reviewing && (!a.prompt.includes("Factory-recorded gate evidence") || !a.prompt.includes("diff-hygiene") || a.prompt.includes("Report commit or run mismatch")))throw Error("Missing gate receipts");
       if(content==="full"){
         const image=a.workingDir+"/.git/factory-images/0-after.png";
@@ -161,6 +186,7 @@ unavailable("429 quota exceeded")
 '''
 
 CASES = ("parent-moved","material","auto-sql","revision", "rejected", "received", "restart", "restart-moved", "coverage-retry", "coverage-incomplete", "format-retry", "design-only", "repair-choice","status-choice","required-choice","missing-choice","conflict-choice","guided-unsafe-code","delegated-unsafe-pr","unsafe-code","unsafe-pr","update","late-choice","bold-choice","list-choice","code-choice","full","sql","sql-stale", "full-restart", "full-restart-off", "delegated", "escalate", "blocked-review", "repair", "approved", "stale-design", "invalid-ticket", "missing-model", "ready",
+         "base-merged", "base-conflict", "base-late",
          "standin-security", "standin-self", "standin-sensitive", "standin-cancel")
 
 
@@ -378,11 +404,16 @@ print(db.read_text() if db.exists() else "[]")
         ticket["designNoteMarkdown"]+="\nFactory decisions: "+json.dumps([dict(
             category="paid-infrastructure" if case in ("material","revision","escalate") else "implementation",
             recommendation="Keep existing alerts",reason="Preserve current behaviour")])
-        if case in ("revision","rejected","received"):
+        if case in ("revision","rejected","received") or case.startswith("base-"):
             # Other fixtures stay suspended at publication, so give each legacy writer its own repo.
             isolated=root/(case+"-source")
             subprocess.run(["git","clone","-q","--no-local",str(source),str(isolated)],check=True)
             ticket.update(sourcePath=str(isolated))
+            if case.startswith("base-"):
+                (isolated/"shared.txt").write_text("\n".join(["first",*map(str,range(12)),"last",""]))
+                for args in (["config","user.name","Test"],["config","user.email","test@example.invalid"],
+                             ["config","commit.gpgSign","false"],["add","-A"],["commit","-qm","shared"]):
+                    subprocess.run(["git",*args],cwd=isolated,check=True)
         if "restart" in case:
             tree=root/"trees"/case
             subprocess.run(["git","worktree","add","-qb","factory/"+case,str(tree)],cwd=source,check=True)
@@ -479,6 +510,14 @@ print(db.read_text() if db.exists() else "[]")
                 assert sum(a["runId"]==data["id"] for a in active)==1,active
                 duplicate=subprocess.run(cmd,input=json.dumps(ticket),text=True,cwd=repo,capture_output=True)
                 assert duplicate.returncode and "duplicate work item" in duplicate.stderr,duplicate.stderr
+                # A second ticket builds in the same repository, and in the same file, meanwhile.
+                peer={k:v for k,v in ticket.items() if not k.startswith("restart")}|dict(workItem="parallel")
+                second=subprocess.run(cmd,input=json.dumps(peer),text=True,cwd=repo,capture_output=True,timeout=120)
+                assert "Overlap with restart in note.txt" in second.stderr,second.stderr
+                assert json.loads(second.stdout)["status"]=="suspended",second.stdout[-900:]
+                assert (root/"trees/parallel/note.txt").exists() and not (tree/"note.txt").exists()
+                active=json.loads(subprocess.check_output(deno+[str(coordinator),"status"],cwd=repo,text=True))["active"]
+                assert {a["item"]:a["changedFiles"] for a in active if a.get("base")}=={"restart":0,"parallel":1},active
                 (repo/flow).write_text(text+"\n# Subsequent revision\n")
                 assert pin_runtime()["workflow"]!=workflow
             if case=="restart-moved":
@@ -621,7 +660,16 @@ print(db.read_text() if db.exists() else "[]")
             assert steps.get("council-ddd") != "succeeded" and steps["repair-mechanical"] == "skipped", steps
         else:
             assert data["status"] == "suspended" and steps["await-publication"] == "waiting", steps
-            assert steps["final-council-ddd"] == ("succeeded" if case in ("repair","standin-security") else "skipped"),steps
+            assert steps["final-council-ddd"] == ("succeeded" if case in ("repair","standin-security","base-late") else "skipped"),steps
+            if case.startswith("base-"):
+                tree=root/"trees"/case
+                assert steps["refresh-base"]==steps["refresh-base-final"]=="succeeded",steps
+                assert steps["repair-mechanical"]==("succeeded" if case=="base-conflict" else "skipped"),steps
+                assert (tree/"shared.txt").read_text().split()[::13]==["ticket","last" if case=="base-conflict" else "other"]
+                # The published commit contains the other ticket, and its diff holds only this one.
+                subprocess.run(["git","merge-base","--is-ancestor","main","HEAD"],cwd=tree,check=True)
+                diff=subprocess.check_output(["git","diff","--name-only","main...HEAD"],cwd=tree,text=True)
+                assert diff.split()==["note.txt","shared.txt"],diff
             if case.startswith("standin-"):
                 check_stand_ins(case, steps, repo, (repo/".swamp/factory-pr"/(case+"-pr.md")).read_text(), calls.read_text())
             if case=="ready":

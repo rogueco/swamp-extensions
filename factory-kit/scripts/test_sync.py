@@ -184,27 +184,32 @@ run) cat > "ran-$$"; sleep 0.2 ;;
 esac
 """)
         stub.chmod(0o700)
-        def launch(item,path):
+        def launch(item,path,*locks):
             ticket=self.root/(item+".json")
             ticket.write_text(json.dumps(dict(workItem=item,goal="safe concurrency",ticketBrief="example",
-                              outOfScope="Other paths", criteria=["One: when safe, run"],coordination=dict(paths=[path]))))
+                              outOfScope="Other paths", criteria=["One: when safe, run"],coordination=dict(paths=[path],locks=locks))))
             return subprocess.Popen(["deno","task","factory","deliver","api",ticket.name,"--confirm-spend"],
                 cwd=self.root,env=dict(os.environ,PATH=str(self.root)+":"+os.environ["PATH"]),
                 text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         def finish(p):
             _,error=p.communicate(timeout=40)
             return p.returncode,error
-        pair=[launch("a","src/api"),launch("b","src/api/handler.ts")]
+        pair=[launch("a","src/api","schema"),launch("b","docs","schema")]
         results=list(map(finish,pair))
         self.assertEqual(sorted(rc for rc,_ in results),[0,1],results)
-        self.assertIn("overlapping path","".join(error for _,error in results))
+        self.assertIn("lock schema","".join(error for _,error in results))
         self.assertEqual(len(list(self.root.glob("ran-*"))),1)
+        # Shared files are only a warning, whichever session gets the controller lock first.
+        results=list(map(finish,[launch("e","lib"),launch("f","lib/handler.ts")]))
+        self.assertEqual([rc for rc,_ in results],[0,0],results)
+        self.assertEqual("".join(error for _,error in results).count("Overlap with "),1,results)
+        self.assertEqual(len(list(self.root.glob("ran-*"))),3)
         code,error=finish(launch("c","unrelated"))
         self.assertEqual(code,0,error)
         marker=self.root/sync.MAINTENANCE
         marker.write_text('{"pin":"next"}')
         self.assertIn("maintenance reserved",finish(launch("d","different"))[1])
-        self.assertEqual(len(list(self.root.glob("ran-*"))),2)
+        self.assertEqual(len(list(self.root.glob("ran-*"))),4)
         # A changed archived module must never be reused by a suspended delivery.
         (self.root/runtime["skills"]/"formal-model/budget.py").write_text("changed")
         with self.assertRaisesRegex(SystemExit,"Modified pinned"):

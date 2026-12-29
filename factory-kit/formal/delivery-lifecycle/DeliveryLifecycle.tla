@@ -23,7 +23,7 @@ Init ==
          scope |-> scope, required |-> (scope # "routine-xs" \/ lane = "full-delivery"), verifier |-> "none", reviewed |-> FALSE,
          design |-> 1, approval |-> 0, designRead |-> 0, sqlApproval |-> 0, head |-> 1, checked |-> 0,
          snapshot |-> 0, receipts |-> Receipts(0), pushed |-> 0,
-         checks |-> FALSE, matches |-> FALSE, restarts |-> 0, authorized |-> 0]
+         checks |-> FALSE, matches |-> FALSE, restarts |-> 0, authorized |-> 0, synced |-> FALSE]
 
 Move(next) == d' = [d EXCEPT !.stage = next]
 Stop == Move("blocked")
@@ -108,6 +108,14 @@ Verify ==
           /\ d' = [d EXCEPT !.final = @ + 1, !.reviewed = FALSE, !.checks = FALSE,
                     !.verifier = "none", !.stage = "final-repair"]))
 
+\* Another ticket merged a change to the same files. Merging the base makes a new commit,
+\* so every earlier review stops counting. This happens at most once, before final checks.
+Refresh ==
+  /\ d.stage = "verify" /\ ~d.synced /\ d.final = 0
+  /\ d' = IF Mutation = "KeepReviewAfterMerge"
+           THEN [d EXCEPT !.synced = TRUE, !.head = @ + 1]
+           ELSE [d EXCEPT !.synced = TRUE, !.head = @ + 1, !.reviewed = FALSE, !.verifier = "none"]
+
 FinalRepair ==
   /\ d.stage = "final-repair"
   /\ (Stop \/ d' = [d EXCEPT !.head = @ + 1, !.stage = "verify"])
@@ -143,10 +151,10 @@ Restart ==
                  !.fast = FALSE, !.mechanical = 0, !.council = 0, !.final = 0,
                  !.security = FALSE, !.verifier = "none", !.reviewed = FALSE, !.designRead = 0,
                  !.checked = 0, !.snapshot = 0, !.receipts = Receipts(0), !.alone = FALSE, !.objection = 0,
-                 !.checks = FALSE, !.matches = FALSE]
+                 !.checks = FALSE, !.matches = FALSE, !.synced = FALSE]
 
 Next == Validate \/ Revise \/ Design \/ Fast \/ Mechanical \/ Council \/ CouncilRepair
-        \/ Verify \/ FinalRepair \/ FinalReview \/ Security \/ Publication \/ Restart
+        \/ Verify \/ Refresh \/ FinalRepair \/ FinalReview \/ Security \/ Publication \/ Restart
         \/ (d.stage \in {"draft-pr","blocked","planned"} /\ UNCHANGED d)
 Spec == Init /\ [][Next]_d
 
@@ -157,7 +165,7 @@ TypeOK ==
   /\ d.lane \in Lanes /\ d.scope \in Scopes
   /\ d.verifier \in Providers \cup {"none"}
   /\ {d.valid,d.security,d.approved,d.fast,d.required,d.reviewed,d.checks,d.matches,
-      d.outside,d.alone} \subseteq BOOLEAN
+      d.outside,d.alone,d.synced} \subseteq BOOLEAN
   /\ {d.mechanical,d.council,d.final,d.restarts,d.authorized} \subseteq Nat
 
 ReviewUsesDesign == d.reviewed => d.designRead = d.design

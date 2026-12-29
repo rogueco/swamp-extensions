@@ -8,6 +8,7 @@ import {
   Registry,
   Scope,
 } from "../extensions/behaviors/_lib/reservations.ts";
+import { shared } from "../extensions/behaviors/_lib/base_refresh.ts";
 import { DatabaseSync } from "node:sqlite";
 const registry = ".swamp/factory-reservations.json",
   maintenance = ".swamp/factory-maintenance.json";
@@ -184,6 +185,24 @@ export function checkPeers(peers: Lease[], candidate: Lease) {
     if (why) throw Error("Delivery held by " + other.item + " (" + why + ")");
   }
 }
+/** Files an active ticket has changed so far, including work it has not committed. */
+export async function ticketFiles(source: string, item: string, base: string) {
+  const trees = (await git(source, "worktree", "list", "--porcelain")).split(/\r?\n\r?\n/);
+  const tree = trees.map((t) => t.split(/\r?\n/)).find((t) =>
+    t.includes("branch refs/heads/factory/" + item)
+  )?.find((line) => line.startsWith("worktree "))?.slice(9);
+  if (!tree) return [];
+  const split = (await git(tree, "merge-base", base, "HEAD")).trim();
+  const lists = await Promise.all([
+    git(tree, "diff", "--name-only", "--no-renames", "-z", split, "--"),
+    git(tree, "ls-files", "--others", "--exclude-standard", "-z"),
+  ]);
+  return [...new Set(lists.flatMap((l) => l.split("\0")).filter(Boolean))];
+}
+/** Other tickets that may write to the same repository. */
+const writers = (peers: Lease[], lease: Lease) =>
+  peers.filter((p) => !p.readOnly && !lease.readOnly && p.repo === lease.repo && p.id !== lease.id);
+
 async function prepare(
   inputs: Inputs,
   workflow: string,
@@ -202,21 +221,48 @@ async function prepare(
     workflow,
     at: new Date().toISOString(),
     scope,
+    base: inputs.sourceRemote === "."
+      ? inputs.sourceBase
+      : inputs.sourceRemote + "/" + inputs.sourceBase,
     readOnly: inputs.lane === "design-only",
   };
+  const base = lease.base!;
   let changed: string[] = [];
   if (inputs.restartHead) {
     const tree = resolve(inputs.worktreeRoot, item);
-    const base = inputs.sourceRemote === "."
-      ? inputs.sourceBase
-      : inputs.sourceRemote + "/" + inputs.sourceBase;
     changed = (await git(tree, "diff", "--name-only", "-z", base + "..." + inputs.restartHead))
       .split("\0").filter(Boolean);
     if (scope.paths.length) scope.paths = [...new Set([...scope.paths, ...changed])];
   }
   checkPeers(peers, lease);
-  if (!lease.readOnly && (scope.migration || inputs.touchesDatabase)) {
-    const files = (await git(source, "ls-files", "-z")).split("\0");
+  const numbered = !lease.readOnly && !!(scope.migration || inputs.touchesDatabase);
+  const active: string[] = [];
+  for (const peer of writers(peers, lease)) {
+    let files: string[] = [];
+    try {
+      files = await ticketFiles(source, peer.item, peer.base ?? base);
+    } catch (error) {
+      // An unread branch could hold the next migration number. Otherwise this is only a warning.
+      if (numbered) throw error;
+    }
+    active.push(...files);
+    const both = shared([...new Set([...files, ...peer.scope.paths])], scope.paths);
+    if (both.length) {
+      console.error(
+        "Overlap with " + peer.item + " in " + both.slice(0, 5).join(", ") +
+          ". Both can build. The later one merges " + base + " and repeats its checks and reviews.",
+      );
+    }
+  }
+  if (numbered) {
+    const files = [
+      ...(await git(source, "ls-files", "-z")).split("\0"),
+      // The primary checkout can be behind the branch this ticket starts from.
+      ...(await git(source, "ls-tree", "-r", "--name-only", "-z", base).catch(() => "")).split(
+        "\0",
+      ),
+      ...active,
+    ];
     allocate(state, lease, files, changed, !!inputs.touchesDatabase, inputs.ticketBrief);
   }
   return lease;
@@ -762,12 +808,25 @@ async function main() {
         decisions.set(row.runId, "check-history");
       }
     }
+    const files = new Map<string, string[]>();
+    for (const peer of peers.filter((p) => !p.readOnly && p.base)) {
+      const list = await ticketFiles(peer.source, peer.item, peer.base!).catch(() => undefined);
+      if (list) files.set(peer.id, list);
+    }
+    const overlaps = (lease: Lease) =>
+      writers(peers, lease).flatMap((peer) => {
+        const both = shared(files.get(peer.id) ?? [], files.get(lease.id) ?? []);
+        return both.length ? [{ item: peer.item, files: both }] : [];
+      });
     console.log(JSON.stringify(
       {
         maintenance: await read(maintenance) ?? null,
-        active: peers.map((
-          { item, workflow, runId, scope, id, resuming, launcherPid, childPid },
+        active: peers.map((lease) => ({ ...lease, overlaps: overlaps(lease) })).map((
+          { item, workflow, runId, scope, id, resuming, launcherPid, childPid, base, overlaps },
         ) => ({
+          base,
+          changedFiles: files.get(id)?.length,
+          overlaps,
           launcherPid,
           childPid,
           designState: runId && decisions.get(runId),

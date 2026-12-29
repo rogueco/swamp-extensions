@@ -1,6 +1,7 @@
 import { python, realPath, slashes } from "./_lib/platform.ts";
 import { ownerImageSection, Screenshots } from "./_lib/review_images.ts";
 import { bindReservation } from "./_lib/reservations.ts";
+import { BaseRefresh, RefreshBase, refreshBase } from "./_lib/base_refresh.ts";
 import { scanText } from "./_lib/secret_scan.ts";
 import {
   manualDestination,
@@ -575,7 +576,7 @@ async function recordReview(
 /** Swamp delivery behavior for ticket validation, review, verification and PR evidence. */
 export const model = {
   type: "@rogueco/factory-kit/delivery",
-  version: "2026.12.29.1",
+  version: "2026.12.29.2",
   globalArguments: z.object({
     projectName: z.string().default("default"),
     /** Optional Google Gemini API key supplied via a Swamp vault for Stage 04/05 cross-provider calls. */
@@ -690,6 +691,12 @@ export const model = {
     seatReview: {
       description: "The finished design or security review and who did it",
       schema: SeatReview,
+      lifetime: "infinite",
+      garbageCollection: "90d",
+    },
+    baseRefresh: {
+      description: "Whether the target branch changed the ticket's files, and the merge if it did",
+      schema: BaseRefresh,
       lifetime: "infinite",
       garbageCollection: "90d",
     },
@@ -1652,6 +1659,19 @@ export const model = {
               note: args.note,
               markdown,
             }),
+          ],
+        };
+      },
+    },
+    refresh_base: {
+      description:
+        "Merge the target branch into a clean ticket branch when both changed the same files",
+      arguments: RefreshBase,
+      execute: async (args: z.infer<typeof RefreshBase>, ctx: SwampCtx) => {
+        const value = await refreshBase(args, await cleanHead(args.workingDir));
+        return {
+          dataHandles: [
+            await ctx.writeResource("baseRefresh", "base-refresh-" + args.workItem, value),
           ],
         };
       },

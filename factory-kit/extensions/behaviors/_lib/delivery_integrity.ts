@@ -13,6 +13,7 @@ import {
 import { ownerRestart } from "./publication.ts";
 import { z } from "npm:zod@4.3.6";
 import { cleanHead } from "./gate_runner.ts";
+import { descends, reviewCoversBase } from "./base_refresh.ts";
 
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 const identity = z.object({ workItem: z.string().min(1), runId: z.uuid() });
@@ -281,8 +282,10 @@ export async function finishReview(raw: Snapshot, controller: string) {
     if (
       await cleanHead(s.snapshotDir) !== s.commitSha ||
       await cleanHead(s.workingDir) !== s.commitSha ||
-      await base(s.workingDir, s.diffBase) !== s.baseSha
-    ) throw Error("Candidate, review or base changed during council");
+      // Another ticket may merge meanwhile. The receipts keep the reviewed base, and
+      // councilMatches decides whether they still cover the newer one.
+      !await descends(s.workingDir, s.baseSha, await base(s.workingDir, s.diffBase))
+    ) throw Error("Candidate or review changed, or the base was rewritten, during council");
   } finally {
     await Deno.remove(s.snapshotDir, { recursive: true });
   }
@@ -415,7 +418,12 @@ export async function councilMatches(
         r.baseSha === rows[0].baseSha && r.nonce === rows[0].nonce
       )
     ) &&
-    rows[0].baseSha === await base(expected.workingDir, expected.diffBase);
+    await reviewCoversBase(
+      expected.workingDir,
+      rows[0].baseSha,
+      await base(expected.workingDir, expected.diffBase),
+      expected.commitSha,
+    );
 }
 
 export function publicationCommand(remote: string, item: string, verified: string) {
