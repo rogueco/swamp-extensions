@@ -48,6 +48,7 @@ export const Unavailable = Reviewer.extend({
     "stopped with an error",
     "no usable reply",
     "cannot open screenshots",
+    "input too long",
   ]),
 });
 export type Unavailable = z.infer<typeof Unavailable>;

@@ -260,6 +260,12 @@ Deno.test("published workflow links the approval, mechanical, security and PR ev
       /combinedFindings|council-ddd|DDD summary/.test(outcome.task.inputs.prompt),
       false,
     );
+    // Every round of every reviewer's findings would crowd the code out of agy's input.
+    if (steps.has(prefix + "council-engineering") && prefix) {
+      const engineering = step(prefix + "council-engineering").task.inputs.prompt;
+      assertStringIncludes(engineering, "attributes.engineeringFindings");
+      assertEquals(engineering.includes("combinedFindings"), false);
+    }
     for (const role of ["ddd", "security"]) {
       const original = prefix + "council-" + role;
       const retry = step(original + "-retry");

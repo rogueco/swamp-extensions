@@ -565,8 +565,19 @@ export const reviewCliDeps = {
 type Reply = ReviewUsage & { model: string; text: string };
 type Candidate = Reviewer & {
   opensImages: boolean;
+  /** The longest prompt this reviewer reads in full, when it has a limit. */
+  inputBytes?: number;
   ask: (prompt: string, images: ReviewImage[]) => Promise<Reply>;
 };
+
+/**
+ * agy 1.6.4 reads about the first 192,000 bytes of its input. It drops the rest without failing, so
+ * a longer prompt would be reviewed with its last part, the code, missing.
+ */
+const AGY_INPUT_BYTES = 185_000;
+/** Below this, a large change would be split into too many small parts to review well. */
+const MIN_DIFF_BYTES = 30_000;
+const byteLength = (text: string) => new TextEncoder().encode(text).length;
 
 /** Every call starts a new session, so a reviewer never sees the builder's context. */
 function cliCandidate(input: AgyCliInput, reviewer: Reviewer, signal?: AbortSignal): Candidate {
@@ -666,6 +677,7 @@ function cliCandidate(input: AgyCliInput, reviewer: Reviewer, signal?: AbortSign
     ...reviewer,
     // agy takes text only.
     opensImages: false,
+    inputBytes: AGY_INPUT_BYTES,
     ask: (prompt) =>
       answer(
         input.binary,
@@ -785,7 +797,20 @@ async function reviewDiff(
     signal,
     { repoDir },
   );
-  const { chunks } = diffData;
+  // Split the change so each part fits beside the ticket and the earlier findings. The file names
+  // are counted once in full, the most that any part's heading can list.
+  const shortestInput = Math.min(...candidates.map((c) => c.inputBytes ?? Infinity));
+  const room = shortestInput - byteLength(
+    [NO_TOOLS_HEADER, input.prompt, diffData.stat, diffData.reviewedFiles.join(", ")].join("\n"),
+  ) - 1_000;
+  const chunks = room >= MIN_DIFF_BYTES && room < input.maxDiffBytes
+    ? chunkDiffByFile(diffData.chunks.map((c) => c.patch).join(""), room).chunks
+    : diffData.chunks;
+  const partPrompt = (i: number) =>
+    `${NO_TOOLS_HEADER}\n\n${input.prompt}\n\n${
+      reviewSection({ ...diffData, chunks }, input.diffBase, i)
+    }`;
+  const longestPrompt = Math.max(0, ...chunks.map((_, i) => byteLength(partPrompt(i))));
   const images = diffData.images ?? [];
   const usageParts: Array<ReviewUsage & { model: string }> = [];
   const unavailable: Unavailable[] = [];
@@ -804,18 +829,21 @@ async function reviewDiff(
     chunkCount: chunks.length,
   });
 
-  for (const { provider, model, opensImages, ask } of candidates) {
+  for (const { provider, model, opensImages, inputBytes = Infinity, ask } of candidates) {
     if (images.length && !opensImages) {
       unavailable.push({ provider, model, reason: "cannot open screenshots" });
+      continue;
+    }
+    // Never ask for a verdict on code the reviewer would not receive.
+    if (longestPrompt > inputBytes) {
+      unavailable.push({ provider, model, reason: "input too long" });
       continue;
     }
     const replies: string[] = [];
     let answeredBy = model;
     try {
       for (let i = 0; i < chunks.length; i++) {
-        const prompt = `${NO_TOOLS_HEADER}\n\n${input.prompt}\n\n${
-          reviewSection(diffData, input.diffBase, i)
-        }`;
+        const prompt = partPrompt(i);
         const send = async (text: string) => {
           const reply = await ask(text, i === 0 ? images : []);
           usageParts.push(reply);
