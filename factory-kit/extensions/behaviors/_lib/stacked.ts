@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { realPath, resolve } from "./platform.ts";
 import { z } from "npm:zod@4.3.6";
 import { githubRepository } from "./delivery_modes.ts";
 import { parseRolloutManifest, type RolloutManifest } from "./rollout.ts";
@@ -41,7 +41,7 @@ export async function bindRollout(root: string, raw: unknown, workItem?: string)
     throw Error("Expected a Squeeze work item for rollout binding");
   }
   const path = resolve(root, settings.manifest);
-  if (await Deno.realPath(path) !== path) throw Error("Redirected rollout manifest");
+  if (await realPath(path) !== path) throw Error("Redirected rollout manifest");
   const { manifest: plan, validation } = parseRolloutManifest(await Deno.readTextFile(path));
   if (!validation.ok) throw Error("Invalid rollout");
   const nodes = plan.nodes.filter((n) => n.ticketRef === workItem.toUpperCase());
