@@ -31,6 +31,11 @@ and separate from this distribution repository.
 
 Use a signed-in Swamp CLI with network access. Check `swamp --version`, run `swamp auth login` and verify with `swamp auth whoami`. For a new controller create an empty private directory and run `swamp repo init --tool codex` there. Use `--tool claude` for Claude or `--tool none` for standalone pricing and telemetry.
 
+`swamp repo init` with `--tool codex` or `--tool claude` also reinstalls Swamp's own skills in
+your home folder, under `~/.agents/skills` or `~/.claude/skills`. It overwrites `swamp` and
+`swamp-getting-started`, and removes older `swamp-*` skills that they replace. If you edited
+any of those files, copy them first. Other skills are left alone.
+
 ```sh
 swamp extension pull @rogueco/vpn-tunnel
 swamp extension pull @rogueco/factory-kit
