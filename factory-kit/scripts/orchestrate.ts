@@ -1,5 +1,6 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
 import { DatabaseSync } from "node:sqlite";
+import { finishedDeliveries, locked } from "./coordination.ts";
 import {
   computeDispatchPlan,
   computeWaves,
@@ -27,6 +28,15 @@ CREATE TABLE IF NOT EXISTS rollouts (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS rollout_archives (
+  rollout_name TEXT NOT NULL REFERENCES rollouts(name),
+  archived_at TEXT NOT NULL,
+  note TEXT NOT NULL,
+  restored_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_current_archive ON rollout_archives(rollout_name)
+  WHERE restored_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS rollout_nodes (
   rollout_name TEXT NOT NULL REFERENCES rollouts(name) ON DELETE CASCADE,
@@ -95,6 +105,109 @@ export function openDb(dbPath: string): DatabaseSync {
   return db;
 }
 
+// A read-only dry run can open a database from before archiving was introduced.
+function hasArchives(db: DatabaseSync) {
+  return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rollout_archives'")
+    .get();
+}
+function archiveRecord(db: DatabaseSync, name: string) {
+  if (!hasArchives(db)) return;
+  return db.prepare(
+    "SELECT archived_at AS archivedAt,note FROM rollout_archives WHERE rollout_name=? AND restored_at IS NULL",
+  ).get(name);
+}
+
+function checkOpen(db: DatabaseSync, name: string) {
+  if (archiveRecord(db, name)) {
+    throw Error("Rollout is archived. Restore it before making changes.");
+  }
+}
+
+export function listPlans(db: DatabaseSync, archived = false) {
+  const history = hasArchives(db)
+    ? "SELECT * FROM rollout_archives WHERE restored_at IS NULL"
+    : "SELECT NULL rollout_name,NULL archived_at,NULL note WHERE 0";
+  return db.prepare(`SELECT name,paused,updated_at AS updatedAt,archived_at AS archivedAt,note
+    FROM rollouts LEFT JOIN (${history}) ON rollout_name=name
+    WHERE (archived_at IS NOT NULL)=? ORDER BY updated_at DESC,name`).all(+archived)
+    .map(({ name, paused, updatedAt, archivedAt, note }) => ({
+      name,
+      paused: !!paused,
+      updatedAt,
+      archivedAt,
+      note,
+    }));
+}
+
+function outstanding(db: DatabaseSync, name: string) {
+  return db.prepare(
+    `SELECT n.node_id AS node,n.work_item AS item,n.workflow_run_id AS runId,a.reservation_id AS reservation
+    FROM rollout_nodes n LEFT JOIN rollout_attempts a USING(rollout_name,node_id)
+    WHERE n.rollout_name=? AND n.status IN ('running','awaiting-design') ORDER BY n.node_id`,
+  ).all(name);
+}
+
+type Action = "archive" | "restore" | "pause" | "resume";
+export function changePlan(db: DatabaseSync, name: string, cmd: Action, options: {
+  note?: string;
+  dryRun?: boolean;
+  finished?: Awaited<ReturnType<typeof finishedDeliveries>>;
+} = {}) {
+  if (!name.trim()) throw Error("--rollout <name> is required");
+  db.exec(options.dryRun ? "BEGIN" : "BEGIN IMMEDIATE");
+  try {
+    const plan = db.prepare("SELECT 1 FROM rollouts WHERE name=?").get(name);
+    if (!plan) throw Error("Unknown rollout: " + name);
+    if (cmd === "restore") {
+      if (!archiveRecord(db, name)) throw Error("Only archived plans can be restored");
+    } else checkOpen(db, name);
+    const paused = cmd !== "resume";
+    const archived = cmd === "archive";
+    const verified: string[] = [];
+    if (archived) {
+      for (const row of outstanding(db, name)) {
+        const matches = options.finished?.filter((r) =>
+          r.item && r.item === row.item &&
+          (row.runId || row.reservation) && (!row.runId || r.runId === row.runId) &&
+          (!row.reservation || r.reservation === row.reservation)
+        );
+        if (matches?.length !== 1) {
+          throw Error("Cannot archive. Check the active or unverified delivery for " + row.node);
+        }
+        verified.push(matches[0].runId);
+      }
+    }
+    const at = new Date().toISOString();
+    if (!options.dryRun) {
+      if (archived) {
+        db.prepare("INSERT INTO rollout_archives(rollout_name,archived_at,note) VALUES(?,?,?)").run(
+          name,
+          at,
+          options.note?.trim() ?? "",
+        );
+      } else if (cmd === "restore") {
+        db.prepare(
+          "UPDATE rollout_archives SET restored_at=? WHERE rollout_name=? AND restored_at IS NULL",
+        ).run(at, name);
+      }
+      db.prepare("UPDATE rollouts SET paused=?,updated_at=? WHERE name=?").run(+paused, at, name);
+    }
+    db.exec("COMMIT");
+    return {
+      ok: true,
+      rollout: name,
+      action: cmd,
+      paused,
+      archived,
+      dryRun: !!options.dryRun,
+      verifiedFinishedRuns: verified,
+    };
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 export function syncManifestToDb(
   db: DatabaseSync,
   manifest: RolloutManifest,
@@ -105,6 +218,7 @@ export function syncManifestToDb(
 
   db.exec("BEGIN IMMEDIATE");
   try {
+    checkOpen(db, manifest.name);
     const existing = db.prepare(
       "SELECT paused, created_at,manifest_json FROM rollouts WHERE name = ?",
     ).get(
@@ -288,6 +402,7 @@ export function claim(
 ) {
   db.exec("BEGIN IMMEDIATE");
   try {
+    checkOpen(db, manifest.name);
     const current = db.prepare("SELECT manifest_json, paused FROM rollouts WHERE name=?").get(
       manifest.name,
     );
@@ -375,15 +490,53 @@ async function main() {
 
   if (!cmd || cmd === "help" || flags.help) {
     console.log(
-      "Usage: orchestrate.ts <init|status|tick|gate|mark|pause|resume> [--manifest file] [--rollout name] [--db sqlite]",
+      "Usage: orchestrate.ts <init|list|status|tick|gate|mark|pause|resume|archive|restore> [--archived] [--dry-run] [--note text] [--manifest file] [--rollout name] [--db sqlite]",
     );
     Deno.exit(0);
   }
 
-  if (flags["dry-run"] && cmd !== "tick") throw Error("Use tick --dry-run to preview a manifest");
-  const dry = cmd === "tick" && Boolean(flags["dry-run"]);
+  if (flags["dry-run"] && !["tick", "archive", "restore"].includes(cmd)) {
+    throw Error("Use --dry-run with tick, archive or restore");
+  }
+  if (cmd === "archive" || cmd === "restore") {
+    const allowed = ["rollout", "db", "dry-run", ...(cmd === "archive" ? ["note"] : [])];
+    if (
+      Object.keys(flags).some((k) =>
+        !allowed.includes(k) || (k === "dry-run" ? flags[k] !== true : typeof flags[k] !== "string")
+      ) ||
+      Deno.args.filter((arg) => arg === "--rollout").length !== 1
+    ) throw Error("Use " + cmd + " --rollout <name> [--dry-run]");
+  }
+  const dry = Boolean(flags["dry-run"]) || cmd === "list" || cmd === "status";
   const db = dry ? await readSnapshot(dbPath) : openDb(dbPath);
   try {
+    if (cmd === "list") {
+      console.log(JSON.stringify(listPlans(db, !!flags.archived), null, 2));
+      return;
+    }
+    if (cmd === "archive" || cmd === "restore" || cmd === "pause" || cmd === "resume") {
+      if (typeof flags.rollout !== "string" || positional.length !== 1) {
+        throw Error("Specify one --rollout <name>");
+      }
+      const name = flags.rollout;
+      const note = typeof flags.note === "string" ? flags.note : undefined;
+      const apply = async () => {
+        const finished = cmd === "archive" && outstanding(db, name).length
+          ? await finishedDeliveries()
+          : [];
+        return changePlan(db, name, cmd, { note, dryRun: dry, finished });
+      };
+      // Serialize history checks with launches and resumes. Standalone plans use SQLite only.
+      let controller = false;
+      try {
+        controller = Deno.statSync(".swamp").isDirectory;
+      } catch (e) {
+        if (!(e instanceof Deno.errors.NotFound)) throw e;
+      }
+      const result = cmd === "archive" && controller ? await locked(apply) : await apply();
+      console.log(JSON.stringify(result));
+      return;
+    }
     if (cmd === "init") {
       const manifestPath = String(flags.manifest ?? "");
       if (!manifestPath) throw new Error("--manifest <rollout.yaml> is required");
@@ -416,7 +569,28 @@ async function main() {
       const manifest = JSON.parse(rollout.manifest_json) as RolloutManifest;
       const states = loadNodeStates(db, name);
       const plan = computeDispatchPlan(manifest, states, { paused: rollout.paused === 1 });
-      console.log(JSON.stringify({ rollout: name, ...plan }, null, 2));
+      const archived = archiveRecord(db, name);
+      console.log(
+        JSON.stringify(
+          {
+            rollout: name,
+            ...plan,
+            archived: !!archived,
+            ...archived,
+            ...(archived
+              ? {
+                activeLeads: 0,
+                heldLocks: {},
+                gatesToOpen: [],
+                ticketsToDispatch: [],
+                blockedByLocks: [],
+              }
+              : {}),
+          },
+          null,
+          2,
+        ),
+      );
       return;
     }
 
@@ -430,6 +604,7 @@ async function main() {
       const note = typeof flags.note === "string" ? flags.note.trim() : "";
       if (!note) throw Error("Record owner approval with --note");
       db.exec("BEGIN IMMEDIATE");
+      checkOpen(db, name);
       const row = db.prepare("SELECT manifest_json,paused FROM rollouts WHERE name=?").get(name);
       if (!row || row.paused) throw Error("Unknown or paused rollout");
       const states = loadNodeStates(db, name);
@@ -473,6 +648,7 @@ async function main() {
       }
 
       db.exec("BEGIN IMMEDIATE");
+      checkOpen(db, name);
       if (nextStatus === "running") {
         const row = db.prepare("SELECT manifest_json,paused FROM rollouts WHERE name=?").get(name);
         if (
@@ -520,18 +696,6 @@ async function main() {
       return;
     }
 
-    if (cmd === "pause" || cmd === "resume") {
-      const name = String(flags.rollout ?? "");
-      if (!name) throw new Error("--rollout <name> is required");
-      db.prepare("UPDATE rollouts SET paused = ?, updated_at = ? WHERE name = ?").run(
-        cmd === "pause" ? 1 : 0,
-        new Date().toISOString(),
-        name,
-      );
-      console.log(JSON.stringify({ ok: true, rollout: name, paused: cmd === "pause" }));
-      return;
-    }
-
     if (cmd === "tick") {
       const manifestPath = String(flags.manifest ?? "");
       const dryRun = Boolean(flags["dry-run"]);
@@ -545,6 +709,7 @@ async function main() {
       if (!dryRun) syncManifestToDb(db, manifest, manifestPath);
 
       if (!dryRun) db.exec("BEGIN IMMEDIATE");
+      checkOpen(db, manifest.name);
       const rolloutRow = db.prepare("SELECT paused FROM rollouts WHERE name = ?").get(
         manifest.name,
       ) as { paused: number };
@@ -602,5 +767,10 @@ async function main() {
 }
 
 if (import.meta.main) {
-  await main();
+  try {
+    await main();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "Rollout command failed");
+    Deno.exit(1);
+  }
 }
