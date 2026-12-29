@@ -10,9 +10,12 @@
   finishes. `run_summary.py` gives it the outcome, jobs, usage and costs as JSON.
   See [lifecycle reporter](docs/development.md#lifecycle-reporter).
 - Sync leaves the controller's `integrations/` folder alone. Its `--retire PATH`
-  option removes an unmodified file that the kit no longer ships.
-- The `ci` setting accepts `go-race`, `cargo` or `declared`. For any other project
-  script, use `declared` and list the command in `extraGates`.
+  option removes an unmodified file that the kit no longer ships. A full sync stops
+  until you retire those files, and lists them. See
+  [files the kit no longer ships](docs/development.md#files-the-kit-no-longer-ships).
+- The `ci` setting in `skills/verification-registry.json` accepts `go-race`, `cargo` or
+  `declared`. For any other project script, use `declared` and list the command in
+  `extraGates`.
 - A target no longer accepts `stackSkills` or `preferredDiagrams`. They had no effect.
   Remove them before you sync, or deliveries will not start.
 - An analysis profile that uses `swift-policy` must now list its shared API objects in

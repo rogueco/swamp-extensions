@@ -43,9 +43,11 @@ deno task ticket EX-123 work/brief.json --target service --run    # start, which
 ```
 
 Leave out `--target` when only one target has that project. `--lane` overrides the
-default mode. With a pulled extension, replace `deno task ticket` with:
+default mode. With a pulled extension, set `kit` and replace `deno task ticket` with
+the second line:
 
 ```sh
+kit=.swamp/pulled-extensions/@rogueco/factory-kit/files
 deno run --allow-read --allow-write --allow-run=swamp,git,gh,bash "$kit/scripts/ticket.ts"
 ```
 

@@ -773,9 +773,11 @@ class SummaryTests(unittest.TestCase):
     def test_estimates_stay_apart_from_reported_cost(self):
         self.records.append(dict(call="run-2", content=dict(usage=dict(
             model="gpt-fixture", inputTokens=200, outputTokens=10))))
-        cost = dict(calls=2, reportedUsd=6.65, estimatedUsd=1.5, equivalentUsd=8.15, covered=2, unpriced=0,
-                    qualified=0, supervisorTurns=0, supervisorUsd=None)
-        prices = dict(status="disabled", catalogue="2024-01-01", run=cost, ticket=cost,
+        # Every count is different, so that none can stand in for another.
+        cost = dict(calls=5, reportedUsd=6.65, estimatedUsd=1.5, equivalentUsd=8.15, covered=3, unpriced=2,
+                    qualified=1, supervisorTurns=0, supervisorUsd=None)
+        ticket = dict(cost, calls=11, covered=4, unpriced=7, qualified=6, supervisorTurns=8, supervisorUsd=0.25)
+        prices = dict(status="disabled", catalogue="2024-01-01", run=cost, ticket=ticket,
                       models={"gpt-fixture": dict(estimatedUsd=1.5, covered=1)})
         with patch.object(self.summary, "swamp", side_effect=lambda *args: self.history if args[0] == "workflow" else dict(
                 total=2, limited=False, results=self.records)), patch.object(Path, "is_file", return_value=False), \
@@ -785,7 +787,11 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(data["usage"]["projection"], prices)
         self.assertEqual(data["usage"]["byModel"]["gpt-fixture"]["priced"], 0)
         self.assertIn("| gpt-fixture | 1 | 200 | 10 | 0 | 0 | — | $1.50 | 1/1 |", data["summary"])
-        self.assertIn("This workflow · $6.65 reported · $1.50 added estimates · $8.15 API equivalent", data["summary"])
+        amounts = " · $6.65 reported · $1.50 added estimates · $8.15 API equivalent · "
+        self.assertIn("This workflow" + amounts + "3/5 priced · 2 unknown · 1 qualified estimates. "
+                      "Includes 0 linked supervisor turns (—).\n", data["summary"])
+        self.assertIn("Ticket including locally synced attempts" + amounts + "4/11 priced · 7 unknown · "
+                      "6 qualified estimates. Includes 8 linked supervisor turns ($0.25).\n", data["summary"])
 
     def test_unfinished_and_cancelled_deliveries(self):
         for status in ("suspended", "waiting", "paused"):
