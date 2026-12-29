@@ -178,6 +178,19 @@ type Inputs = {
   coordination?: Scope;
   restartHead?: string;
 };
+// Match the exact attempt. A later delivery can reuse the same ticket in another plan.
+export async function finishedDeliveries() {
+  const { rows, peers } = await inventory();
+  return rows.filter((r) =>
+    finished.has(r.status) &&
+    !peers.some((p) => p.runId === r.runId || p.id === r.inputs?.reservationId)
+  ).map((r) => ({
+    runId: r.runId,
+    item: r.inputs?.workItem,
+    reservation: r.inputs?.reservationId,
+  }));
+}
+
 export function checkPeers(peers: Lease[], candidate: Lease) {
   for (const other of peers) {
     const why = conflict(candidate, other);
@@ -435,6 +448,35 @@ async function inspect(id: string, rows: Index[]) {
   return await pendingDesign(row, await history("waits"), await history("history", "get", id));
 }
 
+function checkArchivedRun(id: string, reservation?: string) {
+  const path = ".swamp/sdlc-telemetry.sqlite";
+  try {
+    Deno.statSync(path);
+  } catch (e) {
+    if (e instanceof Deno.errors.NotFound) return;
+    throw e;
+  }
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    if (
+      !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rollout_archives'")
+        .get()
+    ) return;
+    const retired = db.prepare(
+      `SELECT 1 FROM rollout_archives h JOIN rollout_nodes n USING(rollout_name)
+      LEFT JOIN rollout_attempts a USING(rollout_name,node_id)
+      WHERE h.restored_at IS NULL AND (n.workflow_run_id=? OR a.reservation_id=?)`,
+    ).get(id, reservation ?? null);
+    if (retired) {
+      throw Error(
+        "This delivery belongs to an archived rollout. Restore the plan before resuming it.",
+      );
+    }
+  } finally {
+    db.close();
+  }
+}
+
 async function resume(id: string, decisionArgs?: string[]) {
   const proc = await locked(async () => {
     const { state, rows, peers, pending } = await inventory();
@@ -442,6 +484,7 @@ async function resume(id: string, decisionArgs?: string[]) {
     if (!row || !["suspended", "waiting", "failed", "paused"].includes(row.status)) {
       throw Error("Expected a stopped or waiting delivery");
     }
+    checkArchivedRun(id, row.inputs?.reservationId);
     if (decisionArgs && row.status !== "suspended") {
       throw Error("No open design decision. Check this delivery’s history.");
     }
@@ -676,6 +719,13 @@ async function blockOrphan(id: string) {
     if (
       !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rollout_attempts'")
         .get()
+    ) return;
+    if (
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rollout_archives'")
+        .get() &&
+      db.prepare(
+        "SELECT 1 FROM rollout_attempts JOIN rollout_archives USING(rollout_name) WHERE restored_at IS NULL AND reservation_id=?",
+      ).get(id)
     ) return;
     db.prepare(
       `UPDATE rollout_nodes SET status='blocked',error='Interrupted before workflow history',updated_at=?

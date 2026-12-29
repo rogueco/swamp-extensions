@@ -390,7 +390,12 @@ Deno.test("export requires HTTPS, independent consent for identifiers and clean 
   }
 });
 import { databasePath } from "./telemetry.ts";
-import { openTelemetryDb, reconcileAttempt } from "./_lib/sqlite_store.ts";
+import {
+  getRolloutDetail,
+  listRollouts,
+  openTelemetryDb,
+  reconcileAttempt,
+} from "./_lib/sqlite_store.ts";
 Deno.test("relative SQLite belongs to the controller and lifetime metrics include every run", () => {
   const dir = Deno.makeTempDirSync();
   try {
@@ -673,5 +678,40 @@ Deno.test("a partial sync retains cost and permanently records a disproved PR he
     }
   } finally {
     Deno.removeSync(path);
+  }
+});
+
+Deno.test("archived plans retain history without taking live updates, locks or decisions", () => {
+  const dir = Deno.makeTempDirSync();
+  try {
+    const file = dir + "/archive.sqlite";
+    const db = openTelemetryDb(file);
+    try {
+      db.exec(`
+        INSERT INTO rollouts(name,manifest_json,created_at,updated_at) VALUES ('previous','{}','',''),('current','{}','','');
+        INSERT INTO rollout_nodes(rollout_name,node_id,title,node_type,status,workflow_run_id,work_item,updated_at,cost_usd,locks_json)
+          SELECT name,'one','example','ticket','awaiting-design','attempt','ex-1','',3,'["api"]' FROM rollouts;
+        INSERT INTO rollout_archives(rollout_name,archived_at,note) VALUES('previous','2026-01-01','Private reason');`);
+      assertEquals(listRollouts(file).map((r) => r.name), ["current"]);
+      const [old] = listRollouts(file, true);
+      assertEquals(old.name, "previous");
+      assertEquals(old.activeLeads, 0);
+      assertEquals(old.waitingDecisions, 0);
+      assertEquals(old.totalSpentUsd, 3);
+      assertEquals(reconcileAttempt(db, "attempt", "ex-1", "failed"), 1);
+      const detail = getRolloutDetail(file, "previous")!;
+      assertEquals(detail.archivedAt, "2026-01-01");
+      assertEquals(detail.heldLocks, {});
+      assertEquals(detail.activeLeads, 0);
+      assertEquals(detail.nodes[0].status, "awaiting-design");
+      assertEquals(getRolloutDetail(file, "current")?.nodes[0].status, "failed");
+      db.exec("UPDATE rollout_archives SET restored_at='2026-01-02'");
+      assertEquals(listRollouts(file).length, 2);
+      assertEquals(listRollouts(file, true), []);
+    } finally {
+      db.close();
+    }
+  } finally {
+    Deno.removeSync(dir, { recursive: true });
   }
 });

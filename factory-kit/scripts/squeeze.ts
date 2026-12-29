@@ -165,6 +165,7 @@ export function blockStoppedDelivery(
   ) return false;
   const update = db.prepare(`UPDATE rollout_nodes SET status='blocked',workflow_run_id=?,
     branch=?,updated_at=? WHERE rollout_name=? AND ticket_ref=? AND work_item=?
+    AND NOT EXISTS (SELECT 1 FROM rollout_archives h WHERE h.rollout_name=rollout_nodes.rollout_name AND h.restored_at IS NULL)
     AND status='running' AND pr_url IS NULL AND (workflow_run_id=? OR (workflow_run_id IS NULL AND EXISTS(
  SELECT 1 FROM rollout_attempts a WHERE a.rollout_name=rollout_nodes.rollout_name AND a.node_id=rollout_nodes.node_id AND a.reservation_id=?)))`)
     .run(
