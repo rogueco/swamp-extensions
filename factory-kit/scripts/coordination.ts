@@ -246,7 +246,7 @@ function spawn(args: string[], pipe: boolean) {
 export async function launchDelivery(
   inputs: Inputs,
   locks: string[] = [],
-  claim?: (reservationId: string) => Promise<void>,
+  claim?: (reservationId: string) => Promise<string | void>,
   restartPermit?: Lease["restartPermit"],
 ) {
   const child = await locked(async () => {
@@ -287,6 +287,7 @@ export async function launchDelivery(
         : []),
     ];
     const payload = {
+      expectedParentCommit: "",
       ...args,
       reservationId: lease.id,
       ticketBrief: [args.ticketBrief, ...instructions].join("\n"),
@@ -299,7 +300,8 @@ export async function launchDelivery(
     state.leases.push(lease);
     await save(state);
     try {
-      await claim?.(lease.id);
+      const parent = await claim?.(lease.id);
+      if (parent) payload.expectedParentCommit = parent;
     } catch (error) {
       await save(before);
       throw error;

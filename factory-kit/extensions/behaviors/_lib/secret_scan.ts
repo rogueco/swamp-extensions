@@ -37,7 +37,10 @@ export async function scanText(
         stdin: text.replace(
           /\b(postgres(?:ql)?:\/\/)postgres:postgres@(?=(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\/test(?:$|[\s"'`),;]))/gi,
           "$1",
-        ),
+        )
+          // A variable passed under its own name is not a value. Quoted and other values still
+          // reach the scanner.
+          .replace(/\bpassword: password(?=\s*[,)])/g, "password"),
         signal,
         timeoutSeconds: 45,
       });

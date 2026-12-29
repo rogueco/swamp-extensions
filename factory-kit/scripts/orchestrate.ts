@@ -398,6 +398,7 @@ export function claim(
   risk: boolean,
   restart?: { restartFrom: string; restartHead: string; project: string },
   reservationId?: string,
+  verifiedParentBranch?: string,
 ) {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -449,7 +450,8 @@ export function claim(
     const recovery = restart && item?.lane === "full-delivery" && lane === "guided";
     if (
       matches.length !== 1 || (item.lane !== lane && !recovery) || item.driver !== driver ||
-      item.complexity !== complexity || (item.node.tla && !risk) || item.node.stackOn
+      item.complexity !== complexity || (item.node.tla && !risk) ||
+      ((item.node.stackOn || verifiedParentBranch) && verifiedParentBranch !== item.baseBranch)
     ) {
       throw Error("Ticket is ineligible or conflicts with the rollout plan");
     }

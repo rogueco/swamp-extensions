@@ -1,3 +1,4 @@
+import { bindRollout } from "./stacked.ts";
 import { ownerImageSection } from "./review_images.ts";
 import { scanText } from "./secret_scan.ts";
 import { parse } from "jsr:@std/yaml@1.0.5";
@@ -43,6 +44,7 @@ export async function ownerRestart(
   return !(await restartLimit(root));
 }
 type Target = {
+  workItem?: string;
   sourcePath?: string;
   sourceBase?: string;
   sourceRemote?: string;
@@ -62,12 +64,13 @@ export async function manualDestination(root: string | undefined, target: Target
   const parsed = z.object({
     schemaVersion: z.union([z.literal(1), z.literal(2)]),
     targets: z.array(z.object(DestinationFields)),
-  }).parse(parse(yaml));
+  }).parse((await bindRollout(root, parse(yaml), target.workItem)).raw);
   return manualRepository(root, parsed.targets, target);
 }
 export async function publicationTarget(root: string | undefined, target: Target) {
   if (!root || !target.sourcePath) throw Error("Full Delivery needs a trusted controller");
-  const p = profile.parse(parse(await Deno.readTextFile(resolve(root, "factory-kit.yaml"))));
+  const raw = parse(await Deno.readTextFile(resolve(root, "factory-kit.yaml")));
+  const p = profile.parse((await bindRollout(root, raw, target.workItem)).raw);
   const matches = p.targets.filter((t) =>
     t.repoPath && resolve(root, t.repoPath) === slashes(target.sourcePath ?? "") &&
     t.sourceRemote === target.sourceRemote &&

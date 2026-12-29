@@ -115,7 +115,9 @@ export const PrRenderInput = z.object({
     reviewRounds: z.number().int().nonnegative().nullish(),
   }),
   leftForOwner: z.array(z.string()).default([]),
-  notDoing: z.string().default(""),
+  // The writer sometimes returns a list here.
+  notDoing: z.union([z.string(), z.array(z.string()).transform((items) => items.join("; "))])
+    .default(""),
   appetite: z.string().default(""),
   actualEffort: z.string().default(""),
   councilSummaryTable: z.string().nullish(),
@@ -573,7 +575,7 @@ async function recordReview(
 /** Swamp delivery behavior for ticket validation, review, verification and PR evidence. */
 export const model = {
   type: "@rogueco/factory-kit/delivery",
-  version: "2026.12.28.3",
+  version: "2026.12.29.1",
   globalArguments: z.object({
     projectName: z.string().default("default"),
     /** Optional Google Gemini API key supplied via a Swamp vault for Stage 04/05 cross-provider calls. */
@@ -767,6 +769,7 @@ export const model = {
         reviseSeats: z.array(z.string()),
         summary: z.string(),
         combinedFindings: z.string(),
+        engineeringFindings: z.string(),
         outcomeFindings: z.string(),
         reviewIncomplete: z.boolean().optional(),
       }),
@@ -1957,6 +1960,7 @@ export const model = {
           receipts: JSON.stringify(recordSeats(snapshot, policy, args, reviewIncomplete)),
           summary,
           combinedFindings,
+          engineeringFindings: args.engineering?.text ?? "",
           outcomeFindings: args.outcome?.text ?? "",
           reviewIncomplete,
         };

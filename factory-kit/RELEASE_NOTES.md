@@ -1,3 +1,11 @@
+# 2026.12.29.1
+
+Opt-in Squeeze rollouts can resolve stacked ticket branches from permanent repository profiles. The launcher checks the parent PR and its remote head before reserving a delivery.
+
+Reviewers receive the whole change. The `agy` command drops input past about 192,000 bytes and still reports success, so a long ticket or several rounds of findings could cut the code out of an engineering or outcome review. The kit now splits the change to fit beside the ticket, gives engineering its own last findings instead of every round's, and passes over a reviewer that can't receive a part in full. The PR writer may also return a list for work left out.
+
+The outbound scan accepts a password variable that a call passes under its own name. Quoted values, other names and configuration lines are still blocked.
+
 # 2026.12.28.3
 
 Archive retired rollout plans without deleting ticket history. Restore returns a plan to a paused state. The archive command checks outstanding deliveries against Swamp history before it changes a plan.
