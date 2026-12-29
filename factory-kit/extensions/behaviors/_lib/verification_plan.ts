@@ -81,7 +81,7 @@ const Target = z.object({
   fullTest: z.string().trim().min(1).optional(),
   fullTestRepeatFlag: z.literal("--repeat").optional(),
   repositories: z.array(z.string().regex(/^[\w.-]+$/)).min(1),
-  ci: z.enum(["go-race", "cargo", "kotlin-check", "spec-check", "declared"]).default("declared"),
+  ci: z.enum(["go-race", "cargo", "declared"]).default("declared"),
   models: z.array(ModelPlan.extend({ location: z.literal("controller").optional() }))
     .refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length, "Duplicate model ID")
     .default([]),
@@ -150,16 +150,6 @@ go test ./... -count=1 -race -p 2 -coverprofile="$coverage" -covermode=atomic -j
     }
     if (!gates.some((g) => g.required && g.kind === "test" && g.command === command)) {
       gates.push({ id: "ci-go-race", kind: "test", command, required: true });
-    }
-  }
-  if (ci === "kotlin-check" || ci === "spec-check") {
-    const command = ci === "kotlin-check" ? "scripts/check.sh" : "python3 ci/check_specs.py";
-    if (
-      !gates.some((g) =>
-        g.required && g.command.replace(/^\.\//, "").replace(/ --no-daemon$/, "") === command
-      )
-    ) {
-      gates.push({ id: "ci-" + ci, kind: "custom", command, required: true });
     }
   }
   if (ci === "cargo") {
@@ -232,7 +222,7 @@ export function orderingRisks(text: string) {
   const rules: [string, RegExp][] = [
     [
       "account isolation",
-      /\b(?:switch(?:ing)? accounts?|account switch(?:ing)?|sign out|log out|credential epoch|session epoch|cross account)\b/i,
+      /\b(?:switch(?:ing)? accounts?|account switch(?:ing)?|sign out|log out|(?:credential|session) (?:epoch|generation|version)s?|token (?:epoch|version)s?|cross account)\b/i,
     ],
     [
       "offline delivery",
@@ -244,11 +234,11 @@ export function orderingRisks(text: string) {
     ],
     [
       "optimistic reconciliation",
-      /\b(?:optimistic (?:update|write|insert|delete|mark)s?|reconcile (?:pending|optimistic|outbox|history))\b/i,
+      /\b(?:optimistic (?:update|write|insert|delete|change|edit|mark|flag|state|value|entry|entries|item|message)s?|reconcile (?:pending|optimistic|outbox|cached|local|remote|server|state|history))\b/i,
     ],
     [
       "response ordering",
-      /\b(?:(?:late|delayed|stale|out of order) (?:response|reply|replies|result|read|cache|snapshot)s?|stale while revalidate|refresh generation|request epoch)\b/i,
+      /\b(?:(?:late|delayed|stale|out of order) (?:response|reply|replies|result|read|cache|snapshot)s?|stale while revalidate|(?:request|refresh|fetch|reload) (?:epoch|generation|sequence)s?)\b/i,
     ],
     [
       "concurrent writes",

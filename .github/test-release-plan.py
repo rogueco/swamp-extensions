@@ -58,6 +58,8 @@ def test(tmp):
     expect("promote", NOW, "stable", latestVersion=OLD, latestRc=NOW)
     expect("promote", NOW, "rc", latestBeta=NOW)
     expect("skip", NOW, "stable", latestVersion=NOW)
+    expect("skip", NEW, "stable", latestVersion=NOW)
+    expect("skip", NOW, "stable")
 
     # Only new versions are listed. A beta waits for someone to promote it.
     write("one", NEW)

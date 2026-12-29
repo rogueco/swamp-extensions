@@ -1,8 +1,10 @@
 name: Publish Extension
 
 # After CI passes on main, every extension whose manifest version is not in the
-# registry yet is published to rc. Stable releases are started by hand, which
-# promotes the version already on rc. The publish environment asks for approval.
+# registry yet is built and checked, then offered for upload to rc. The publish
+# environment asks for approval once those checks have passed, and only the exact
+# package that passed can be uploaded. Stable releases are started by hand, which
+# promotes the version already on rc.
 on:
   workflow_run:
     workflows: [CI]
@@ -32,6 +34,14 @@ on:
 permissions:
   contents: read
   actions: read
+
+# A newer commit on main replaces a run still waiting for approval. Every other run,
+# including one from a fork with a branch called main, has a group of its own.
+concurrency:
+  group: >-
+    publish-${{ github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+    github.event.workflow_run.head_branch == 'main' && 'main' || github.run_id }}
+  cancel-in-progress: true
 
 env:
   DENO_VERSION: "2.9.8"
@@ -70,30 +80,39 @@ jobs:
           EXT: ${{ inputs.extension }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            extensions=$(jq -cn --arg ext "$EXT" '[$ext]')
+            # Only an extension with a reviewed file list can be released.
+            extensions=$(python3 -I .github/check-files.py extensions |
+              jq -ce --arg ext "$EXT" 'if index($ext) then [$ext] else error("unknown extension") end')
           else
             extensions=$(python3 -I .github/release-plan.py)
           fi
           echo "extensions=$extensions" >> "$GITHUB_OUTPUT"
           echo "To publish on $CHANNEL: $extensions" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  release:
-    name: Release ${{ matrix.extension }}
+  build:
+    # Runs before approval and never holds the publishing key.
+    name: Check ${{ matrix.extension }}
     needs: [plan]
     if: needs.plan.outputs.extensions != '[]'
-    environment: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'validation' || 'publish' }}
+    environment: validation
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         extension: ${{ fromJson(needs.plan.outputs.extensions) }}
+    # Each extension writes its own output. One without a line here cannot be uploaded.
+    outputs:
+      factory-kit: ${{ steps.release.outputs.factory-kit }}
+      llm-pricing: ${{ steps.release.outputs.llm-pricing }}
+      sdlc-telemetry: ${{ steps.release.outputs.sdlc-telemetry }}
+      vpn-tunnel: ${{ steps.release.outputs.vpn-tunnel }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
           ref: ${{ env.RELEASE_SHA }}
-      - name: Require successful main CI on this exact commit before upload
+      - name: Require successful main CI on this exact commit
         if: github.event_name == 'workflow_run' || inputs.dry_run == false
         env:
           GH_TOKEN: ${{ github.token }}
@@ -101,28 +120,18 @@ jobs:
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$RELEASE_SHA&per_page=1" |
             jq -e --arg sha "$RELEASE_SHA" '.workflow_runs[0] | .head_sha == $sha and .conclusion == "success"' >/dev/null
-      - name: Check the Git snapshot for private files and credentials
+      - name: Check the source for private files, credentials and unreviewed files
         run: |
           python3 -I factory-kit/skills/setup-factory/betterleaks.py --install
           python3 -I .github/check-privacy.py head
+          python3 -I .github/check-files.py source
 
       - name: Validate extension path
         id: ext
         env:
           EXT: ${{ matrix.extension }}
         run: |
-          [[ "$EXT" =~ ^[a-z0-9][a-z0-9-]*$ && ! -L "$EXT" ]] || exit 1
-          case "$EXT" in
-            ""|*/*|*..*)
-              echo "::error::extension must be a single top-level folder name"
-              exit 1
-              ;;
-          esac
-          if [ ! -f "$EXT/manifest.yaml" ]; then
-            echo "::error::$EXT/manifest.yaml not found"
-            exit 1
-          fi
-          echo "dir=$EXT" >> "$GITHUB_OUTPUT"
+          [[ "$EXT" =~ ^[a-z0-9][a-z0-9-]*$ && ! -L "$EXT" && -f "$EXT/manifest.yaml" ]] || exit 1
           if [ -f "$EXT/deno.json" ]; then
             echo "has_deno=true" >> "$GITHUB_OUTPUT"
           else
@@ -135,12 +144,12 @@ jobs:
           deno-version: ${{ env.DENO_VERSION }}
 
       - name: Verify Factory Kit helpers before staging
-        if: steps.ext.outputs.dir == 'factory-kit'
+        if: matrix.extension == 'factory-kit'
         working-directory: factory-kit
         run: deno task test:analysis && deno task test:improvement && deno task test:sync && deno task test:cleanup
       - name: Run Deno checks
         if: steps.ext.outputs.has_deno == 'true'
-        working-directory: ${{ steps.ext.outputs.dir }}
+        working-directory: ${{ matrix.extension }}
         run: |
           deno task check
           deno task lint
@@ -155,39 +164,131 @@ jobs:
         env:
           SWAMP_API_KEY: ${{ secrets.SWAMP_VALIDATION_API_KEY }}
           CHECK_PACKAGED_WORKFLOW: "1"
-        if: steps.ext.outputs.dir == 'factory-kit' || steps.ext.outputs.dir == 'sdlc-telemetry' || steps.ext.outputs.dir == 'llm-pricing'
-        working-directory: ${{ steps.ext.outputs.dir }}
+        working-directory: ${{ matrix.extension }}
         run: python3 -I ../.github/check-extension.py
-      - name: Check formatting and quality
+
+      - name: Keep the checked package for upload
+        id: release
+        env:
+          EXT: ${{ matrix.extension }}
+          STAGE: ${{ steps.staged.outputs.directory }}
+          SHA256: ${{ steps.staged.outputs.sha256 }}
+        run: |
+          mkdir "$RUNNER_TEMP/release"
+          swamp --version | sed 's/^swamp //' > "$RUNNER_TEMP/release/swamp-version"
+          # Everything except Swamp's runtime state, then the one built package.
+          tar -C "$STAGE" -cf "$RUNNER_TEMP/release/stage.tar" --exclude=./.swamp .
+          tar -C "$STAGE" -rf "$RUNNER_TEMP/release/stage.tar" ./.swamp/cache/packages
+          echo "$EXT=$SHA256" >> "$GITHUB_OUTPUT"
+          {
+            echo "### $EXT, ready for approval"
+            echo "- Commit $RELEASE_SHA, channel $CHANNEL"
+            echo "- Package SHA-256 $SHA256"
+            echo "- Private names are checked after approval, before anything is uploaded"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.extension }}
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    # Starts only after every package passed. Checks the same bytes again with the private
+    # patterns, then uploads them. It never builds a package.
+    name: Publish ${{ matrix.extension }}
+    needs: [plan, build]
+    if: github.event_name == 'workflow_run' || inputs.dry_run == false
+    environment: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        extension: ${{ fromJson(needs.plan.outputs.extensions) }}
+    env:
+      EXT: ${{ matrix.extension }}
+      SHA256: ${{ needs.build.outputs[matrix.extension] }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ env.RELEASE_SHA }}
+      - name: Refuse a commit that is no longer the newest on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" != "$RELEASE_SHA" ]; then
+            echo "::error::main has moved on. Approve the run for its newest commit instead."
+            exit 1
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ matrix.extension }}
+          path: ${{ runner.temp }}/release
+      - name: Unpack the checked package
+        id: release
+        run: |
+          mkdir "$RUNNER_TEMP/stage"
+          tar -C "$RUNNER_TEMP/stage" -xf "$RUNNER_TEMP/release/stage.tar"
+          version=$(cat "$RUNNER_TEMP/release/swamp-version")
+          [[ "$version" =~ ^[0-9]{8}\.[0-9]{6}\.[0-9]+-sha\.[0-9a-f]+$ ]] || exit 1
+          echo "swamp=$version" >> "$GITHUB_OUTPUT"
+      # Another version would rebuild the package instead of uploading the checked one.
+      - name: Install the swamp version that built the package
+        uses: swamp-club/setup-swamp@17127b7554de0c07aa413ace39fcf6c104ffc3f7 # v0.1.1
+        with:
+          version: ${{ steps.release.outputs.swamp }}
+      - name: Decide between upload and promotion
+        id: decide
         env:
           SWAMP_API_KEY: ${{ secrets.SWAMP_VALIDATION_API_KEY }}
-        if: steps.ext.outputs.dir != 'factory-kit' && steps.ext.outputs.dir != 'sdlc-telemetry' && steps.ext.outputs.dir != 'llm-pricing'
-        working-directory: ${{ steps.ext.outputs.dir }}
         run: |
-          swamp extension fmt manifest.yaml --check
-          swamp extension quality manifest.yaml
-
-      - name: Push or promote extension
-        if: github.event_name == 'workflow_run' || inputs.dry_run == false
-        working-directory: ${{ steps.staged.outputs.directory || steps.ext.outputs.dir }}
-        env:
-          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
-          EXT: ${{ steps.ext.outputs.dir }}
-        run: |
-          # Ask again: another run may have published this version while this one waited for approval.
-          action=$(python3 -I "$GITHUB_WORKSPACE/.github/release-plan.py" "$GITHUB_WORKSPACE/$EXT" "$CHANNEL")
+          # Asked after approval: another run may have published this version while this one waited.
+          action=$(python3 -I .github/release-plan.py "$EXT" "$CHANNEL")
           case "$GITHUB_EVENT_NAME:$action" in
-            *:push)
-              swamp extension push manifest.yaml --channel "$CHANNEL" --yes
-              ;;
-            workflow_dispatch:promote)
-              swamp extension promote manifest.yaml --channel "$CHANNEL"
-              ;;
+            *:push|workflow_dispatch:promote) ;;
             workflow_run:*)
               echo "::notice::$EXT was already published, nothing to do"
+              action=none
               ;;
             *)
-              echo "::error::$EXT has no new version for $CHANNEL. Bump the version in its manifest.yaml."
+              echo "::error::$EXT has nothing to publish on $CHANNEL. A new version goes to rc first."
               exit 1
               ;;
           esac
+          echo "action=$action" >> "$GITHUB_OUTPUT"
+
+      # Fails when the secret is missing. Logs are public, so it never says what matched or where.
+      - name: Check the source and the exact package for private names
+        if: steps.decide.outputs.action != 'none'
+        env:
+          PRIVACY_PATTERNS: ${{ secrets.PRIVACY_PATTERNS }}
+          ACTION: ${{ steps.decide.outputs.action }}
+        run: |
+          env -u PRIVACY_PATTERNS python3 -I factory-kit/skills/setup-factory/betterleaks.py --install
+          env -u PRIVACY_PATTERNS python3 -I .github/check-files.py source
+          python3 -I .github/check-privacy.py head --require-patterns
+          python3 -I .github/check-release.py folder "$EXT" "$RUNNER_TEMP/stage" "$SHA256"
+          if [ "$ACTION" = promote ]; then
+            python3 -I .github/check-release.py registry "$EXT"
+          fi
+      - name: Check again that this is the newest commit on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" != "$RELEASE_SHA" ]; then
+            echo "::error::main has moved on. Approve the run for its newest commit instead."
+            exit 1
+          fi
+      - name: Upload the checked package
+        if: steps.decide.outputs.action == 'push'
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+        run: python3 -I .github/publish-package.py "$RUNNER_TEMP/stage" "$SHA256" "$CHANNEL"
+      - name: Promote the published package
+        if: steps.decide.outputs.action == 'promote'
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+        working-directory: ${{ runner.temp }}/stage
+        run: swamp extension promote manifest.yaml --channel "$CHANNEL"

@@ -11,8 +11,9 @@ controller setup with Codex or Claude first.
 Collect delivery timings, agent costs, review outcomes and owner interventions in Swamp. The registry package includes the collector and the optional [local dashboard](DASHBOARD.md). Factory Kit is optional.
 
 Use an authenticated, current Swamp CLI with behavior support. The standalone
-dashboard requires Deno 2.9. For a sample with synthetic token usage, a priced
-replay and offline advice, see `factory demo` in Factory Kit’s CLI guide.
+dashboard requires Deno 2.9. To see it with synthetic token usage first, follow
+[Try it with sample data](DASHBOARD.md#try-it-with-sample-data). Factory Kit users can
+also run `factory demo`, described in its CLI guide.
 The short collector example below records checks only and has no model cost.
 
 ## Record a local run
@@ -51,7 +52,7 @@ globalArguments:
 
 Use HTTPS without embedded user credentials or fragments. The optional key is sent as a bearer header. Redirects are rejected. Failures retain a fixed error code and, when available, HTTP status.
 
-- **metrics** is the default even for previously configured endpoints. The generic payload has schema version 1, kind `sdlc.run.metrics`, status, active agent and owner wait milliseconds, intervention and call counts, known USD cost and unknown-cost call count.
-- **full** explicitly authorizes transmission of identifiers, project and ticket metadata, run times, branch and PR links, stages, provider and model usage, role findings and owner questions and answers. The generic format sends the complete rollup. The hub-compatible format also requires full consent and includes identifiers, usage and intervention summaries. Existing hub exports will report `full-consent-required` until authorized. Check access and retention at the destination first.
+- **metrics** is the default. The payload has schema version 1, kind `sdlc.run.metrics`, status, active agent and owner wait milliseconds, intervention and call counts, known USD cost and unknown-cost call count.
+- **full** explicitly authorizes transmission of identifiers, project and ticket metadata, run times, branch and PR links, stages, provider and model usage, role findings and owner questions and answers. The payload has schema version 1, kind `sdlc.run.telemetry` and the complete rollup. Check access and retention at the destination first.
 
-Only `generic` and `hub-compat` are supported. OTLP ingestion requires a separate adapter.
+`generic` is the only `format`. If your service expects another shape, such as OTLP, point the endpoint at a small receiver of your own that converts the payload.

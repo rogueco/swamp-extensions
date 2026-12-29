@@ -172,8 +172,7 @@ def verify_kit(ext, scratch):
                 raise ValueError(f"Broken installed link in {doc.name}: {link}")
     check_cli(ext, scratch)
     scripts = files / "scripts"
-    launchers = ["factory", "squeeze", "orchestrate", "coordination", "signal", "setup"]
-    run(scratch, "deno", "check", "--no-lock", *(scripts / (x + ".ts") for x in launchers))
+    run(scratch, "deno", "check", "--no-lock", *sorted(scripts.glob("*.ts")))
     run(scratch, "deno", "run", "--allow-read", scripts / "factory.ts", "schema", capture=True)
 
 
@@ -215,10 +214,11 @@ def verify_pricing(ext, scratch):
 
 
 def check(source, root):
+    guard = Path(__file__).resolve().parent
     stage = root / "stage"
     if source.name == "factory-kit":
         run(source, "deno", "task", "stage", stage)
-    else:
+    elif source.name in {"sdlc-telemetry", "llm-pricing"}:
         controller(stage)
         for name in ["manifest.yaml", "deno.json", "deno.lock", "README.md", "LICENSE"]:
             shutil.copyfile(source / name, stage / name)
@@ -227,31 +227,35 @@ def check(source, root):
             shutil.copyfile(source / "DASHBOARD.md", stage / "DASHBOARD.md")
             shutil.copytree(source / "dashboard", stage / "dashboard", dirs_exist_ok=True)
         shutil.copytree(source / "extensions/behaviors", stage / "extensions/behaviors", dirs_exist_ok=True)
+    else:
+        # Other extensions are Swamp repositories already. Package tracked files only.
+        for name in run(source, "git", "ls-files", "-z", capture=True).split("\0"):
+            if name:
+                (stage / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source / name, stage / name, follow_symlinks=False)
+    run(root, "python3", "-I", guard / "check-files.py", "stage", source.name, stage)
     run(stage, "swamp", "extension", "fmt", "manifest.yaml", "--check", "--no-telemetry")
     result = json.loads(run(stage, "swamp", "extension", "quality", "manifest.yaml",
                             "--json", "--no-telemetry", capture=True))
     if result["status"] != "passed" or result["gateFailures"] or result["earnedPoints"] < 14:
         raise RuntimeError("Check local quality gates and dependency trust before release")
     archive = stage / ".swamp/cache/packages" / result["cacheHash"] / "extension.tar.gz"
+    if list(archive.parents[1].glob("*/extension.tar.gz")) != [archive]:
+        raise RuntimeError("Expected exactly one built package")
+    before = hashlib.sha256(archive.read_bytes()).hexdigest()
+    # The list check also refuses links, repeated paths and data outside the entries, so what is
+    # unpacked below is everything the package holds.
+    run(root, "python3", "-I", guard / "check-files.py", "archive", source.name, archive)
     with tarfile.open(archive) as package:
-        for entry in package:
-            if not (entry.isfile() or entry.isdir()) or entry.uname or entry.gname:
-                raise ValueError("Unexpected archive entry or owner metadata")
-            if set(Path(entry.name).parts) & {".git", ".swamp", "local-reports", ".env", "vaults-local"}:
-                raise ValueError("Private state in archive")
         package.extractall(root / "unpacked", filter="data")
     ext = root / "unpacked/extension"
-    run(ext, "python3", "-I", Path(__file__).resolve().with_name("check-privacy.py"), "archive")
-    for name, expected in json.loads((ext / "dependency-audit.json").read_text())["bundles"].items():
-        if "sha256:" + hashlib.sha256((ext / name).read_bytes()).hexdigest() != expected:
-            raise ValueError("Unexpected bundle digest")
+    run(ext, "python3", "-I", guard / "check-privacy.py", "archive")
     if source.name == "factory-kit":
         verify_kit(ext, root)
     elif source.name == "sdlc-telemetry":
         verify_collector(ext, root)
-    else:
+    elif source.name == "llm-pricing":
         verify_pricing(ext, root)
-    before = hashlib.sha256(archive.read_bytes()).hexdigest()
     if source.name == "factory-kit" and os.environ.get("CHECK_PACKAGED_WORKFLOW") == "1":
         deps = root / "dependencies"
         controller(deps)
@@ -262,18 +266,18 @@ def check(source, root):
     if hashlib.sha256(archive.read_bytes()).hexdigest() != before:
         raise RuntimeError("Archive changed during validation")
     print("Checked archive", before)
-    return stage
+    return stage, before
 
 
 if __name__ == "__main__":
     source = Path.cwd().resolve()
-    if source.name not in {"factory-kit", "sdlc-telemetry", "llm-pricing"}:
+    if not (source / "manifest.yaml").is_file():
         raise SystemExit("Run from the extension folder")
     for key in ["SWAMP_SERVER_URL", "SWAMP_SERVE_URL"]:
         os.environ.pop(key, None)
     temp = Path(tempfile.mkdtemp(prefix="package-", dir=os.environ.get("RUNNER_TEMP"))).resolve()
     with validation_cli():
-        stage = check(source, temp)
+        stage, digest = check(source, temp)
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-            print(f"directory={stage}", file=output)
+            print(f"directory={stage}\nsha256={digest}", file=output)

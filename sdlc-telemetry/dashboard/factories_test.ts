@@ -2,7 +2,7 @@ import { assertEquals, assertThrows } from "@std/assert";
 import { activeStages, dashboardConfig, reflectStages, routeFactory } from "./factories.ts";
 const args = [
   "--port",
-  "4191",
+  "8100",
   "--auto-sync",
   "--factory",
   "one",
@@ -19,17 +19,17 @@ const args = [
   "--repo-dir",
   "/second",
   "--legacy-port",
-  "4192",
+  "8101",
 ];
 Deno.test("factory scopes keep controller paths and watcher flags separate", () => {
   const { port, factories, projects } = dashboardConfig(args);
-  assertEquals(port, 4191);
+  assertEquals(port, 8100);
   assertEquals(projects, [{ name: "one", dbPath: "/first/.swamp/sdlc-telemetry.sqlite" }, {
     name: "two",
     dbPath: "/second/.swamp/sdlc-telemetry.sqlite",
   }]);
   assertEquals(factories[0].label, "One");
-  assertEquals(factories[1].legacyPort, 4192);
+  assertEquals(factories[1].legacyPort, 8101);
   assertEquals(factories[1].args.includes("--watch-root"), false);
   assertEquals(factories[1].args.includes("--auto-sync"), true);
 });
@@ -66,7 +66,7 @@ Deno.test("refuse missing, overlapping or ambiguous factory settings", () => {
       ],
       ["--factory", "three"],
       ["--factory", "../a", "--repo-dir", "/third"],
-      ["--factory", "three", "--repo-dir", "/third", "--legacy-port", "4191"],
+      ["--factory", "three", "--repo-dir", "/third", "--legacy-port", "8100"],
     ]
   ) {
     assertThrows(() => dashboardConfig([...args, ...flags]));

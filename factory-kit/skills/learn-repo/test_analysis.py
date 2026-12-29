@@ -54,7 +54,7 @@ class StaticChecks(unittest.TestCase):
         self.assertEqual(fake.read_text(), "#!/bin/sh\nexit 0\n")
 
     def test_mixed_repository_and_existing_tools(self):
-        self.write("go.mod", "module company.io/app")
+        self.write("go.mod", "module example.com/app")
         self.write(
             ".github/workflows/api.yml", "run: go vet ./...\n# golangci-lint run"
         )
@@ -139,6 +139,7 @@ class StaticChecks(unittest.TestCase):
         head = git("rev-parse", "HEAD")
         plan = {
             "version": 1,
+            "sharedApi": [],
             "scopes": [dict(root=".", checks={"swift-policy": "block"})],
         }
 
@@ -157,6 +158,46 @@ class StaticChecks(unittest.TestCase):
             plan["scopes"][0]["checks"]["swift-policy"] = "block"
             self.assertEqual(scan("final")["blocked"], 1)
         self.assertEqual(git("status", "--porcelain"), "")
+
+    def test_shared_api_names_come_from_the_profile(self):
+        paths = ["ScreenList.swift", "Network.swift", "JobQueue.swift"]
+        for path in paths:
+            self.write(path, "let api = Network.shared // Network.shared\n// Network.shared\nTask.sleep()\nStore.main\n")
+
+        def rows(*shared):
+            return analysis.run_check("swift-policy", {}, self.repo, paths, self.repo, shared)
+
+        screen = {"filePrefix": "Screen", "access": "Network.shared"}
+        job = {"filePrefix": "Job", "access": "Store.main"}
+        self.assertEqual(rows(), [])
+        self.assertEqual(rows(screen), [("ScreenList.swift", 1, "shared-api")])
+        self.assertEqual(rows(screen, job, job), [("ScreenList.swift", 1, "shared-api"), ("JobQueue.swift", 4, "shared-api")])
+        plan = {"version": 1, "scopes": [dict(root=".", checks={"swift-policy": "advise"})]}
+        for shared in ([], [screen], [screen, job]):
+            analysis.validate(dict(plan, sharedApi=shared))
+        for shared in (False, {}, screen, "Screen", ["Screen"], [{}], [dict(screen, access=" ")],
+                       [dict(screen, files="x")], [screen, {"access": "Network.shared"}]):
+            with self.subTest(shared), self.assertRaisesRegex(ValueError, "Expected sharedApi"):
+                analysis.validate(dict(plan, sharedApi=shared))
+        for shared in ([], [screen]):
+            with self.assertRaisesRegex(ValueError, "Expected sharedApi"):
+                analysis.validate(dict(plan, sharedApi=shared, scopes=[dict(root=".", checks={"swiftlint": "advise"})]))
+
+    def test_a_profile_without_the_shared_api_names_stops_with_a_clear_message(self):
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        scopes = [dict(root=".", checks={"swiftlint": "advise"}), dict(root="app", checks={"swift-policy": "observe"})]
+        for missing in ({}, {"sharedApi": None}):
+            profile = self.write("example.json", json.dumps(dict(version=1, scopes=scopes, **missing)))
+            for phase, code in (("baseline", 2), ("pre-review", 1), ("final", 1)):
+                with self.subTest(phase=phase, missing=missing):
+                    run = subprocess.run(
+                        [sys.executable, "-B", analysis.__file__, str(profile), "--phase", phase],
+                        cwd=self.repo, capture_output=True, text=True)
+                    said = run.stderr if phase == "baseline" else run.stdout
+                    self.assertEqual(run.returncode, code)
+                    self.assertRegex(said, r'^block example\.json: swift-policy needs "sharedApi" beside "version"')
+                    self.assertRegex(said, "List each filePrefix and access .* or use an empty list to turn that rule off")
+                    self.assertNotIn("Traceback", run.stderr)
 
 
 if __name__ == "__main__":

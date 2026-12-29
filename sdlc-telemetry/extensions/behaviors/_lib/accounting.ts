@@ -1,4 +1,4 @@
-// Shared with Factory Kit's offline Squeeze reporter. No billing or budget writes.
+// Shared by SDLC Telemetry and Factory Kit's offline run summary. No billing or budget writes.
 import { z } from "npm:zod@4.3.6";
 import { type Catalogue, estimate } from "./price_reader.ts";
 const Count = z.number().int().nonnegative();

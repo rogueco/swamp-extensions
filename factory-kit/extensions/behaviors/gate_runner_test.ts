@@ -463,11 +463,11 @@ import { GateCommand } from "./_lib/gate_runner.ts";
 import { failureSummary } from "./_lib/test_counts.ts";
 
 const plan = {
-  id: "history",
-  module: "History",
-  paths: ["src/History.swift"],
-  configs: ["History"],
-  mutations: [{ config: "mutations/NoHold", invariant: "NeverLost" }],
+  id: "seats",
+  module: "Seats",
+  paths: ["src/Seats.swift"],
+  configs: ["Seats"],
+  mutations: [{ config: "mutations/SkipCount", invariant: "NeverOversold" }],
 };
 
 Deno.test("only controller policy selects local models and mutations", () => {
@@ -479,29 +479,29 @@ Deno.test("only controller policy selects local models and mutations", () => {
   assertEquals(settings([{ ...plan, location: "../" }]).success, false);
   assertEquals(ModelPlan.safeParse(local).success, false);
   const gates: ReturnType<typeof GateCommand.parse>[] = [];
-  attachModels(gates, [plan], "/trusted/skills", new Set(["history"]));
-  assertStringIncludes(gates[0].command, "--controller history History History");
+  attachModels(gates, [plan], "/trusted/skills", new Set(["seats"]));
+  assertStringIncludes(gates[0].command, "--controller seats Seats Seats");
   assertStringIncludes(
     gates[0].mutations![0].command,
-    "--controller history History mutations/NoHold",
+    "--controller seats Seats mutations/SkipCount",
   );
 });
 
 Deno.test("approved plans bind intact and per-mutation commands and reject injected shell syntax", () => {
   const [m] = designModels("Approval\nFORMAL_MODEL " + JSON.stringify(plan));
   const gates = [
-    GateCommand.parse({ id: "history", kind: "tla", command: "docs/formal/history/check.sh" }),
+    GateCommand.parse({ id: "seats", kind: "tla", command: "docs/formal/seats/check.sh" }),
     GateCommand.parse({
-      id: "history-mutations",
+      id: "seats-mutations",
       kind: "tla",
-      command: "docs/formal/history/check-mutations.sh",
+      command: "docs/formal/seats/check-mutations.sh",
     }),
   ];
   attachModels(gates, [m], "/tmp/kit's skills");
   assertEquals(gates.length, 1);
-  assertEquals(gates[0].criticalInvariants, ["NeverLost"]);
-  assertStringIncludes(gates[0].mutations![0].command, "mutations/NoHold NeverLost safety");
-  assertStringIncludes(gates[0].command, "History NeverLost intact History");
+  assertEquals(gates[0].criticalInvariants, ["NeverOversold"]);
+  assertStringIncludes(gates[0].mutations![0].command, "mutations/SkipCount NeverOversold safety");
+  assertStringIncludes(gates[0].command, "Seats NeverOversold intact Seats");
   for (
     const bad of [{ ...plan, command: "true" }, { ...plan, module: "X; true" }, {
       ...plan,
@@ -567,6 +567,10 @@ Deno.test("source risk and inherited model select only affected paths", () =>
         'Text("Sign out")',
         "<button>Sign out</button>",
         "wait for update",
+        "Return an error when token generation fails",
+        "The estimate is optimistic here",
+        "Reconcile the invoices against the bank statement",
+        "Send the API request version in a header",
       ]
     ) assertEquals(orderingRisks(text), [], text);
     for (
@@ -584,11 +588,17 @@ Deno.test("source risk and inherited model select only affected paths", () =>
         "optimisticUpdate",
         "competing publishers",
         "offline queue",
+        "sessionVersion",
+        "credential generation",
+        "tokenEpoch",
+        "reloadSequence",
+        "optimistic entry",
+        "reconcile server state",
       ]
     ) {
       assertEquals(orderingRisks(risk).length > 0, true, risk);
     }
-    const dir = workingDir + "/docs/formal/history";
+    const dir = workingDir + "/docs/formal/seats";
     await Deno.mkdir(dir, { recursive: true });
     await Deno.writeTextFile(dir + "/factory-model.json", JSON.stringify(plan));
     await git("add", ".");
@@ -606,16 +616,16 @@ Deno.test("source risk and inherited model select only affected paths", () =>
       phase: "pre-review" as const,
     };
     assertEquals((await runGates(input)).requireTla, false);
-    await Deno.writeTextFile(workingDir + "/src/History.swift", "func reconcilePending() {}");
+    await Deno.writeTextFile(workingDir + "/src/Seats.swift", "func retryRequest() {}");
     await git("add", ".");
-    await git("commit", "-qm", "history");
+    await git("commit", "-qm", "seats");
     const fast = await runGates(input);
     assertEquals(fast.requireTla, true);
-    assertEquals(fast.riskReasons.includes("model history"), true);
+    assertEquals(fast.riskReasons.includes("model seats"), true);
     assertEquals(fast.receipts.length, 1);
     const final = await runGates({ ...input, phase: "final" });
     assertEquals(final.passed, false);
-    assertEquals(final.failedGates[0].id, "history");
+    assertEquals(final.failedGates[0].id, "seats");
   }));
 
 Deno.test("failed Go receipts retain safe test and package identifiers without output", () =>
@@ -650,14 +660,14 @@ Deno.test("Custom check scripts collapse into one approved plan without losing u
     GateCommand.parse({
       id: "alias-" + i,
       kind: "custom",
-      command: "perl -e 'alarm shift; exec @ARGV' 900 docs/formal/history/" + name,
+      command: "perl -e 'alarm shift; exec @ARGV' 900 docs/formal/seats/" + name,
     })
   );
   gates.push(
     GateCommand.parse({ id: "other", kind: "custom", command: "docs/formal/other/check.sh" }),
   );
   attachModels(gates, [m], "/tmp/kit");
-  assertEquals(gates.map((g) => g.id), ["other", "history"]);
+  assertEquals(gates.map((g) => g.id), ["other", "seats"]);
   assertEquals(gates[1].mutations?.length, 1);
 });
 
@@ -1125,14 +1135,18 @@ Deno.test("trusted analysis gates run before council, report the finding and rec
         kitSkillsDir + "/verification-registry.json",
         JSON.stringify({ targets: [{ repositories: ["app"], staticAnalysis: "example" }] }),
       );
-      await Deno.writeTextFile(
-        kitSkillsDir + "/analysis/example.json",
-        JSON.stringify({
-          version: 1,
-          scopes: [{ root: ".", checks: { "swift-policy": "block" } }],
-        }),
-      );
-      await Deno.writeTextFile(workingDir + "/AppStore.swift", "let service = APIClient.shared\n");
+      const profile = (mode: string, names = {}) =>
+        Deno.writeTextFile(
+          kitSkillsDir + "/analysis/example.json",
+          JSON.stringify({
+            version: 1,
+            ...names,
+            scopes: [{ root: ".", checks: { "swift-policy": mode } }],
+          }),
+        );
+      // Even an advisory check stops the delivery until the profile states what to look for.
+      await profile("advise");
+      await Deno.writeTextFile(workingDir + "/Screen.swift", "let service = Network.shared\n");
       await git("add", ".");
       await git("commit", "-qm", "bad access");
       const input = {
@@ -1143,10 +1157,16 @@ Deno.test("trusted analysis gates run before council, report the finding and rec
         diffBase: "main",
         gates: [test],
       };
+      const unnamed = await runGates({ ...input, phase: "pre-review" });
+      assertEquals(unnamed.passed, false);
+      assertStringIncludes(unnamed.failedGates[0].reason, 'swift-policy needs "sharedApi"');
+      await profile("block", { sharedApi: [] });
+      assertEquals((await runGates({ ...input, phase: "pre-review" })).passed, true);
+      await profile("block", { sharedApi: [{ filePrefix: "Screen", access: "Network.shared" }] });
       const first = await runGates({ ...input, phase: "pre-review" });
       assertEquals(first.passed, false);
       assertStringIncludes(first.failedGates[0].reason, "shared-api");
-      await Deno.writeTextFile(workingDir + "/AppStore.swift", "let service = api\n");
+      await Deno.writeTextFile(workingDir + "/Screen.swift", "let service = network\n");
       await git("commit", "-qam", "inject client");
       const final = await runGates(input);
       assertEquals(final.passed, true);
@@ -1994,7 +2014,7 @@ Deno.test("Gradle selects affected classes in one invocation with one filter per
 
 Deno.test("generated design shares one correction for group coverage and decision format", async () => {
   const method = model.methods.check_design_format;
-  const ticketGroups = ["Shared path", "Session record", "Compatibility"];
+  const ticketGroups = ["Overdue notice", "Fine total", "Old loans"];
   const check = async (markdown: string) => {
     const output = await method.execute(
       { workItem: "example", markdown, ticketGroups },
@@ -2002,22 +2022,21 @@ Deno.test("generated design shares one correction for group coverage and decisio
     );
     return model.resources.designFormat.schema.parse(output.dataHandles[0]);
   };
-  const original =
-    "Compatibility: preserve existing clients.\nNeeds from you: Approve the migration.";
+  const original = "Old loans: keep their due dates.\nNeeds from you: Approve the migration.";
   const good =
     '\nFactory decisions: [{"category":"other","recommendation":"Review changes","reason":"Migration"}]';
   const coverage = await check(original + good);
   assertEquals(coverage.retry, true);
   assertEquals(coverage.appendOnly, true);
-  assertEquals(coverage.missingGroups, ["Shared path", "Session record"]);
+  assertEquals(coverage.missingGroups, ["Overdue notice", "Fine total"]);
   const both = await check(original + "\nFactory decisions: [bad]");
   assertEquals(both.retry, true);
   assertEquals(both.appendOnly, false);
   assertEquals(both.missingGroups, coverage.missingGroups);
   assertStringIncludes(both.instructions, "JSON array");
-  assertStringIncludes(both.instructions, "Session record");
+  assertStringIncludes(both.instructions, "Fine total");
   const complete = original +
-    "\nShared path: test all clients.\nSession record: test persisted state.";
+    "\nOverdue notice: test one email per loan.\nFine total: test the weekly charge.";
   assertEquals((await check(complete + good)).retry, false);
   await assertRejects(
     () => check(original + good.replace("other", "weaken-verification")),

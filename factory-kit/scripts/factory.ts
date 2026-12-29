@@ -1,5 +1,6 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run=swamp,git
-import { RolloutSettings } from "../extensions/behaviors/_lib/stacked.ts";
+import { bindRollout, RolloutSettings } from "../extensions/behaviors/_lib/stacked.ts";
+import { parseRolloutManifest } from "../extensions/behaviors/_lib/rollout.ts";
 import { Screenshots } from "../extensions/behaviors/_lib/review_images.ts";
 import { Scope } from "../extensions/behaviors/_lib/reservations.ts";
 import { launchDelivery } from "./coordination.ts";
@@ -28,6 +29,13 @@ import { createHash } from "node:crypto";
 import { checkTicket } from "../extensions/behaviors/_lib/writing_check.ts";
 const defaultLane = lane.exclude(["full-delivery"]);
 const driver = z.enum(["opus", "fable", "astra", "sol"]);
+const stringMap = z.record(z.string(), z.string());
+// Folders that the kit, Swamp or the controller's agents already use. macOS ignores case.
+const reservedFolder =
+  /^(integrations|factory|skills|extensions|workflows|behaviors|models|scripts|docs|formal|vaults|grants|scorecards|\.(git|swamp|agents|claude|kiro|cursor))$|^skills-r/i;
+const workRoot = z.string()
+  .regex(/^\.?\w[\w-]*(\.[\w-]+)*(\/\.?\w[\w-]*(\.[\w-]+)*){0,2}$/)
+  .refine((path) => !reservedFolder.test(path.split("/")[0]));
 const project = z.object({ name: text, defaultLane: defaultLane.default("guided") });
 const target = z.object({
   name: text,
@@ -35,10 +43,7 @@ const target = z.object({
   kind: TargetKind.optional(),
   ...DestinationFields,
   stage5Gates: z.array(GateCommand.strict()).optional(),
-
-  squeeze: text.optional(),
-  stackSkills: z.array(text).optional(),
-  preferredDiagrams: z.array(text).optional(),
+  ticketOptions: stringMap.optional(),
 });
 const config = z.object({
   lanes: LanePolicies.optional(),
@@ -56,10 +61,11 @@ export const Profile = z.discriminatedUnion("schemaVersion", [
     schemaVersion: z.literal(2),
     project: project.strict(),
     delivery: config,
-    squeeze: z.object({
-      workflow: z.string().regex(/^[a-z0-9-]+$/),
-      workRoot: z.enum(["work", ".workspaces/items"]),
+    tickets: z.object({
+      workRoot: workRoot.default("work"),
       instructions: text.optional(),
+      source: z.string().regex(/^integrations\/[a-z0-9-]+\/[\w.-]+\.sh$/).optional(),
+      options: stringMap.optional(),
     }).strict().optional(),
     rollout: RolloutSettings.optional(),
     targets: z.array(
@@ -102,6 +108,16 @@ export const Ticket = z.object({
   coordination: Scope.optional(),
   testMatrix: text.optional(),
 }).strict();
+
+/** The script that checks this target's tickets, if it has one. */
+export function ticketSource(
+  profile: z.infer<typeof Profile>,
+  selected: { ticketOptions?: Record<string, string> },
+) {
+  return profile.schemaVersion === 2 && selected.ticketOptions
+    ? profile.tickets?.source
+    : undefined;
+}
 
 export function requiresFormalCheck(ticket: z.infer<typeof Ticket>) {
   return ticket.sensitive || ticket.orderingRisk || ticket.touchesDatabase ||
@@ -190,35 +206,36 @@ export async function deliveryInputs(root: string, raw: unknown, name: string, b
       throw Error("Missing provider " + p);
     }
   }
-  const hub = profile.schemaVersion === 2 ? profile.squeeze : undefined;
+  const tickets = profile.schemaVersion === 2 ? profile.tickets : undefined;
+  if (tickets && !/^[a-zA-Z0-9_-]+$/.test(name)) {
+    throw Error("The target name is also a folder name. Use letters, numbers, - and _");
+  }
   if (
-    hub && selected.squeeze && (!selected.project || !/^[a-z0-9-]+$/.test(selected.squeeze) ||
-      !/^[a-zA-Z0-9_-]+$/.test(name) || !ticket.issueKey ||
+    ticketSource(profile, selected) && (!selected.project || !ticket.issueKey ||
       !/^[A-Z]+-[1-9]\d*$/.test(ticket.issueKey) ||
       ticket.issueKey.split("-")[0] !== selected.project ||
       ticket.workItem !== ticket.issueKey.toLowerCase())
   ) {
-    throw Error("Use the matching Squeeze key and work item");
+    throw Error("Use the ticket key and work item that match this target's project");
   }
+  // For the ticket source and the lifecycle reporter. The kit never reads these values.
+  const ticketContext = selected.ticketOptions
+    ? { ...tickets?.options, ...selected.ticketOptions }
+    : {};
   return {
     ...ticket,
-    ...(hub && selected.squeeze
-      ? {
-        hubProject: selected.squeeze,
-        hubWorkflow: hub.workflow,
-        ticketBrief: [ticket.ticketBrief, hub.instructions].filter(Boolean).join("\n"),
-      }
-      : {}),
+    ticketBrief: [ticket.ticketBrief, tickets?.instructions].filter(Boolean).join("\n"),
+    ...(Object.keys(ticketContext).length ? { ticketContext } : {}),
     ...options,
     longHelperTrial: !planning && options.auth === "cli" &&
       ["opus", "fable"].includes(options.driver) &&
       !!longHelperCacheTrial?.includes(ticket.workItem),
     lane: chosen,
     maxBudgetUsd: advisoryEquivalentUsd,
-    project: hub ? profile.project.name : selected.project ?? profile.project.name,
+    project: tickets ? profile.project.name : selected.project ?? profile.project.name,
     sourcePath,
     kitSkillsDir,
-    worktreeRoot: hub ? resolve(root, hub.workRoot, name) : resolve(
+    worktreeRoot: tickets ? resolve(root, tickets.workRoot, name) : resolve(
       root,
       "../.factory-worktrees",
       sourcePath.split("/").at(-1)! + "-" +
@@ -234,6 +251,41 @@ export async function deliveryInputs(root: string, raw: unknown, name: string, b
     gates,
   };
 }
+/** `factory deliver` cannot check a ticket source, claim a rollout ticket or find its parent. */
+export async function refuseLauncherTicket(
+  root: string,
+  raw: unknown,
+  name: string,
+  ticket: Pick<z.infer<typeof Ticket>, "workItem" | "issueKey" | "lane">,
+) {
+  const profile = Profile.parse(raw);
+  if (profile.schemaVersion !== 2) return;
+  if (profile.targets.some((t) => t.name === name && ticketSource(profile, t))) {
+    throw Error(
+      "This target has a ticket source. Launch it with scripts/ticket.ts (deno task ticket)",
+    );
+  }
+  if (!profile.rollout) return;
+  const { manifest: file } = profile.rollout;
+  const plan = await Deno.readTextFile(resolve(root, file)).catch((e) => {
+    throw e instanceof Deno.errors.NotFound ? Error("Missing rollout file " + file) : e;
+  });
+  // Publication repeats this check. Fail before the ticket spends anything. Design Only never publishes.
+  const mode = ticket.lane ?? profile.delivery.defaultLane ?? profile.project.defaultLane;
+  if (mode !== "design-only") await bindRollout(root, raw, ticket.workItem);
+  const { manifest } = parseRolloutManifest(plan);
+  if (
+    manifest.nodes.some((n) =>
+      n.ticketRef &&
+      (n.ticketRef === ticket.issueKey || n.ticketRef.toLowerCase() === ticket.workItem)
+    )
+  ) {
+    throw Error(
+      "This ticket is in the rollout. Launch it with scripts/ticket.ts (deno task ticket)",
+    );
+  }
+}
+
 if (import.meta.main) {
   const argv = [...Deno.args];
   const consent = argv[0] === "deliver" && argv.at(-1) === "--confirm-spend";
@@ -263,18 +315,17 @@ if (import.meta.main) {
     if (!["plan", "deliver"].includes(verb) || !name || !path || argv.length > 4) {
       throw Error("Usage: factory plan|deliver TARGET TICKET.yaml, or factory schema");
     }
-    const profile = parse(await Deno.readTextFile("factory-kit.yaml"));
-    if (Profile.parse(profile).schemaVersion === 1) {
+    const root = await realPath(".");
+    const raw = parse(await Deno.readTextFile("factory-kit.yaml")), profile = Profile.parse(raw);
+    if (profile.schemaVersion === 1) {
       console.error(
         "Legacy profile. Using default CLI routing. Move role settings to delivery in schemaVersion 2.",
       );
     }
-    const inputs = await deliveryInputs(
-      await realPath("."),
-      profile,
-      name,
-      parse(await Deno.readTextFile(path)),
-    );
+    const ticket = Ticket.parse(parse(await Deno.readTextFile(path)));
+    // First, so a ticket that belongs to the launcher is told so whatever else is wrong with it.
+    if (verb === "deliver") await refuseLauncherTicket(root, raw, name, ticket);
+    const inputs = await deliveryInputs(root, raw, name, ticket);
     const errors = checkTicket(inputs).findings.filter((x) => x.severity === "error");
     if (errors.length) throw Error(errors.map((x) => x.code + " " + x.message).join("\n"));
     if (verb === "deliver") {
@@ -300,9 +351,6 @@ if (import.meta.main) {
     );
     if (verb === "plan") console.log(JSON.stringify(inputs, null, 2));
     else {
-      if (
-        Profile.parse(profile).schemaVersion === 2 && "hubProject" in inputs && inputs.hubProject
-      ) throw Error("Use the Squeeze launcher for this target");
       await Deno.stat(inputs.sourcePath);
       await Deno.stat(".swamp.yaml");
       await skillsDir(Deno.cwd());

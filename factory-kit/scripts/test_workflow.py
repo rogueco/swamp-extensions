@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import subprocess
@@ -116,18 +117,18 @@ export const model = {
           !a.prompt.includes("NotificationLane aggregate")))throw Error("Missing revision context");
       const addendum=a.prompt.includes("Return only a Markdown addendum");
       if (workItem.startsWith("coverage-") && (lead||addendum)) {
-        for (const requirement of ["Shared path: When a member signs in, use one handler.",
-          "Session record: When sign-in succeeds, save the method."]) {
+        for (const requirement of ["Overdue notice: When a loan passes its due date, send one email.",
+          "Fine total: When a week passes, add the weekly charge."]) {
           if (!a.prompt.includes(requirement)) throw Error("Missing structured requirement");
         }
-        if(addendum && (!a.readOnly || !a.prompt.includes('["Shared path","Session record"]') ||
+        if(addendum && (!a.readOnly || !a.prompt.includes('["Overdue notice","Fine total"]') ||
           !a.prompt.includes("NotificationLane aggregate"))) throw Error("Missing correction context");
       }
       if (workItem==="full" && lead && !a.prompt.includes("Full Delivery is unattended"))throw Error("Missing autonomy policy");
       const output=workItem==="full" && lead ?
         "Preserve active alerts.\n\nNeeds from you: choose unit test?\n\n## Domain Design\nControl: Keep NotificationLane alerts.\nFactory decisions: "+JSON.stringify([{category:"tests",recommendation:"Test alerts",reason:"Existing suite"}]):
-        addendum?(workItem==="coverage-incomplete"?"Shared path: test the handler.":
-        "Shared path: test one handler.\nSession record: verify the stored method."):
+        addendum?(workItem==="coverage-incomplete"?"Overdue notice: test one email per loan.":
+        "Overdue notice: test one email per loan.\nFine total: verify the weekly charge."):
         workItem==="format-retry"&&a.prompt.includes("Return the concise Domain Design Note")?
         "Needs from you: none.\nFactory decisions: [bad JSON]":
         a.prompt.includes("Return the concise Domain Design Note")||a.prompt.includes("correcting only the malformed")||a.prompt.includes("Resolve open routine choices")?
@@ -202,7 +203,7 @@ def from_archive(archive, root, repo):
     skills = repo / ".agents/skills"
     shutil.copytree(extracted / "skills", skills)
     for name in ("formal-model/delivery-lifecycle/Main.cfg", "formal-model/budget.py",
-                 "setup-factory/betterleaks.py", "setup-factory/hub_report.py", "converge-loop/simulator.py", "factory-improve/improve.py", "learn-repo/analysis.py"):
+                 "setup-factory/betterleaks.py", "setup-factory/run_summary.py", "setup-factory/lifecycle.json", "converge-loop/simulator.py", "factory-improve/improve.py", "learn-repo/analysis.py"):
         assert (skills / name).is_file(), name
     shutil.copyfile(kit / "files/profile.example.yaml", repo / "factory-kit.yaml")
     subprocess.run(["deno", "check", "--cached-only", "--no-lock",
@@ -305,16 +306,25 @@ def smoke(root, installed, archive=None, cases=CASES):
     flow = Path("workflows/workflow-factory-deliver.yaml")
     (repo / flow).parent.mkdir(exist_ok=True)
     text = (package / flow).read_text().replace("@swamp/agent-runner", "@rogueco/test-seat")
-    # Exercise both optional reporting steps with a failing, entirely local reporter.
-    overlay=json.loads((skills/"setup-factory/squeeze.json").read_text())
-    if "name: hub-finish" not in text:
-        for key,anchor in (("inputs","    project:\n      type: string"),("preflight","      - name: resolve-orchestration\n")):
-            assert text.count(anchor)==1
-            text=text.replace(anchor,overlay[key]+anchor)
-        text=text.rstrip()+"\n\n"+overlay["jobs"]
-    assert text.count("bash skills/setup-factory/hub-report-run.sh")==2
-    text=text.replace("bash skills/setup-factory/hub-report-run.sh","bash fixture-report.sh")
-    (repo/"fixture-report.sh").write_text("echo 'hub offline' >&2\nexit 1\n")
+    # Exercise both optional reporting steps with a local reporter that reads the run, then fails.
+    if "name: lifecycle-report" not in text:
+        overlay=json.loads((skills/"setup-factory/lifecycle.json").read_text())
+        anchor="      - name: resolve-orchestration\n"
+        assert text.count(anchor)==1
+        text=text.replace(anchor,overlay["preflight"]+anchor).rstrip()+"\n\n"+overlay["jobs"]
+    # An installed controller has already named its own reporter here. Never call it from a test.
+    reporter="integrations/example/report.sh"
+    text,replaced=re.subn(r"bash (?:@REPORTER@|integrations/\S+) (?=begin|finish)","bash "+reporter+" ",text)
+    assert replaced==2,replaced
+    (repo/reporter).parent.mkdir(parents=True)
+    (repo/reporter).write_text(f"""set -eu
+echo "$@" >> "{root}/reports"
+# A packaged kit has its skills in the folder of the enrolled tool.
+test -d "$3" && tools="$3" || tools="{skills}/setup-factory"
+python3 -B "$tools/run_summary.py" "$2" > "{root}/summary-$1-$2.json"
+echo 'example service offline' >&2
+exit 1
+""")
     (repo / flow).write_text(text)
     # Only the disposable clone can be pushed. Substitute the transport identity and GitHub API.
     remote=root/"remote.git"
@@ -424,8 +434,8 @@ print(db.read_text() if db.exists() else "[]")
         if case=="delegated":
             ticket.update(driver="opus",longHelperTrial=True)
         if case.startswith("coverage-"):
-            ticket["criteria"].extend(["Shared path: When a member signs in, use one handler.",
-                                       "Session record: When sign-in succeeds, save the method."])
+            ticket["criteria"].extend(["Overdue notice: When a loan passes its due date, send one email.",
+                                       "Fine total: When a week passes, add the weekly charge."])
         if case in ("design-only","delegated","format-retry") or case.startswith("coverage-"):
             del ticket["designNoteMarkdown"]
         if case in ("material","auto-sql","full","update","unsafe-code","unsafe-pr","status-choice","required-choice","missing-choice","conflict-choice","full-restart","full-restart-off"):
@@ -438,7 +448,7 @@ print(db.read_text() if db.exists() else "[]")
             ticket.update(driver="opus",screenshots=["uat.png"])
         if case=="full":
             del ticket["designNoteMarkdown"]
-            ticket.update(hubProject="example",issueKey="FULL",hubWorkflow="example-build")
+            ticket.update(issueKey="EX-123",ticketContext=dict(example="value"))
         if case.startswith("sql"):ticket.update(enableGeminiReview=True)
         if case in ("repair","standin-sensitive"):
             # A sensitive xs change must get both seats on the original and repaired head.
@@ -455,7 +465,7 @@ print(db.read_text() if db.exists() else "[]")
             ticket.update(kitSkillsDir=str(repo/runtime["skills"]),kitBehaviorName=runtime["behavior"])
         cmd=["swamp","workflow","run",workflow,"--stdin","--json","--no-telemetry"]
         if case=="restart":
-            ticket.update(sourceBase="main",coordination=dict(paths=["note.txt"]))
+            ticket.update(sourceBase="main",coordination=dict(paths=["note.txt"]),issueKey="EX-124")
             cmd=deno+[str(fixture)]
         calls = root/("calls-"+case)
         if case=="standin-cancel":
@@ -504,6 +514,9 @@ print(db.read_text() if db.exists() else "[]")
         if case.startswith("restart"):
             assert data["status"]=="suspended" and not (tree/"note.txt").exists(),data.get("error")
             if case=="restart":
+                # The pinned workflow gives the reporter the pinned helpers, not the current ones.
+                assert reported(root,data["id"])==["begin "+runtime["skills"]+"/setup-factory"],(root/"reports").read_text()
+                assert summary(root,"begin",data["id"])["outcome"] is None
                 check=subprocess.run(deno+[str(coordinator),"status"],cwd=repo,capture_output=True,text=True)
                 assert check.returncode==0,check.stderr
                 active=json.loads(check.stdout)["active"]
@@ -590,6 +603,11 @@ print(db.read_text() if db.exists() else "[]")
             print([s.get("error") for j in data["jobs"] for s in j["steps"] if s["status"]=="failed"],data.get("error"))
         steps = {s["name"]: s["status"] for j in data["jobs"] for s in j["steps"]}
         assert not list((repo/".swamp/factory-reviews").glob("*")), "stale review checkout"
+        if data["status"] in ("succeeded","failed"):
+            # However a run ends, the reporter gets an outcome. Only recorded evidence makes it a success.
+            ended=summary(root,"finish",data["id"])["outcome"]
+            proof="save-design-note" if ticket["lane"]=="design-only" else "require-pr-evidence"
+            assert ended=="failed" or ended=="succeeded" and steps[proof]=="succeeded",(ended,steps)
         if case in ("format-retry","coverage-retry","coverage-incomplete"):
             assert steps["correct-design-format"]=="succeeded",steps
         if case=="coverage-incomplete":
@@ -602,7 +620,7 @@ print(db.read_text() if db.exists() else "[]")
             note, = (root/"trees").glob(case+"-design-note-*.md")
             text=note.read_text()
             assert "NotificationLane aggregate" in text and text.count("Factory decisions:")==1
-            assert "Shared path: test one handler" in text and "Session record: verify" in text
+            assert "Overdue notice: test one email per loan" in text and "Fine total: verify" in text
         if case=="delegated":assert steps["correct-design-format"]=="skipped",steps
         if ticket["lane"]=="full-delivery":
             assert data["status"]!="suspended" and not data.get("signalWaits"),steps
@@ -635,7 +653,17 @@ print(db.read_text() if db.exists() else "[]")
             assert expected in result.stdout, steps
         elif case=="full":
             assert steps["correct-design-format"]=="succeeded" and steps["design-approval"]=="skipped",steps
-            assert steps["hub-begin"]==steps["hub-finish"]=="failed",steps
+            # A failing reporter runs once at each end and never changes the delivery.
+            assert steps["report-begin"]==steps["report-finish"]=="failed",steps
+            assert reported(root,data["id"])==[phase+" skills/setup-factory" for phase in ("begin","finish")],(root/"reports").read_text()
+            report=summary(root,"finish",data["id"])
+            assert report["outcome"]=="succeeded" and report["branch"]=="factory/full",report
+            assert report["jobs"]==[dict(name=j["name"],status=j["status"],completedAt=j.get("completedAt"))
+                for j in data["jobs"] if j["name"]!="lifecycle-report"],report["jobs"]
+            assert report["verifiedSha"]==subprocess.check_output(["git","rev-parse","HEAD"],cwd=root/"trees"/case,text=True).strip()
+            assert report["run"]["inputs"]["ticketContext"]==dict(example="value"),report["run"]["inputs"]
+            assert report["review"]["approved"] is True and report["review"]["sha"]==report["verifiedSha"],report["review"]
+            assert report["usage"]["byModel"],report
             assert "Inspect `uat.png`" in json.loads((root/"pr.json").read_text())[0]["body"]
             assert not (root/"trees"/case/"legacy.env").exists()
             assert not (root/"hook-executed").exists()
@@ -646,7 +674,14 @@ print(db.read_text() if db.exists() else "[]")
                 ["git","rev-parse","HEAD"],cwd=root/"trees"/case,text=True).strip()
         elif case=="design-only":
             assert data["status"]=="succeeded" and steps["save-design-note"]=="succeeded" and steps["ensure-worktree"]=="skipped",steps
-            assert all(v=="skipped" for k,v in steps.items() if k not in ("validate-ticket","resolve-orchestration","lead-design","check-design-format","save-design-note")), steps
+            assert all(v=="skipped" for k,v in steps.items() if k not in ("validate-ticket","resolve-orchestration","lead-design","check-design-format","save-design-note","report-begin","report-finish")), steps
+            # The reporter also hears about runs without a ticket key.
+            assert steps["report-begin"]==steps["report-finish"]=="failed",steps
+            assert reported(root,data["id"])==[phase+" skills/setup-factory" for phase in ("begin","finish")],(root/"reports").read_text()
+            report=summary(root,"finish",data["id"])
+            assert report["outcome"]=="succeeded" and report["verifiedSha"] is None and report["review"] is None,report
+            assert summary(root,"begin",data["id"])["outcome"] is None
+            assert report["run"]["inputs"]["lane"]=="design-only" and report["run"]["inputs"]["issueKey"]=="",report["run"]
             assert steps["lead-design"]=="succeeded" and not (root/"trees"/case).exists()
         elif case=="blocked-review":
             assert data["status"]=="failed" and steps["final-check-council-gate"]=="succeeded",steps
@@ -655,6 +690,7 @@ print(db.read_text() if db.exists() else "[]")
             assert steps["record-design-response" if case=="stale-design" else "require-approved-design"]=="failed" and steps["converge-implement"]=="skipped",steps
         elif case == "invalid-ticket":
             assert steps["validate-ticket"] == "failed" and steps["ensure-worktree"] == "skipped", steps
+            assert reported(root,data["id"])==["finish skills/setup-factory"],(root/"reports").read_text()
         elif case == "missing-model":
             assert steps["require-mechanical-pass"] == "failed", steps
             assert steps.get("council-ddd") != "succeeded" and steps["repair-mechanical"] == "skipped", steps
@@ -693,6 +729,16 @@ print(db.read_text() if db.exists() else "[]")
             for stage in ("preflight","pre-review","final","pr","publication"):
                 assert "secret-scan-"+stage+"-full" in records, stage
         print(case, "passed", flush=True)
+
+
+def reported(root, run):
+    """Calls the reporter received for one run, without the run ID."""
+    calls = [line.split() for line in (root / "reports").read_text().splitlines()]
+    return [phase + " " + skills for phase, run_id, skills in calls if run_id == run]
+
+
+def summary(root, phase, run):
+    return json.loads((root / f"summary-{phase}-{run}.json").read_text())
 
 
 def cancel_during_review(cmd, ticket, repo, calls):

@@ -11,7 +11,7 @@ controller setup with Codex or Claude first.
 An independent Swamp behaviour for estimating text token costs across OpenAI,
 Anthropic and Google. One installation refreshes the catalogue for many readers.
 Only sync contacts the public price feeds. No provider key, subscription login,
-Squeeze installation or LLM request is required.
+other extension or LLM request is required.
 
 ## Install in a private controller
 

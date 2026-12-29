@@ -18,6 +18,8 @@ an issue first to discuss it. Changes should:
 - bump the extension's `version` in `manifest.yaml` and add a
   `RELEASE_NOTES.md` entry when behavior changes;
 - use placeholder values in docs and tests (RFC 5737 addresses such as
-  `192.0.2.10`, `example.com` names), never real infrastructure.
+  `192.0.2.10`, `example.com` names), never real infrastructure;
+- add a line for each new file to the extension's list in
+  [`.github/release-files`](.github/PRIVACY.md#adding-a-file).
 
 Before pushing any branch, follow the [privacy checklist](.github/PRIVACY.md).

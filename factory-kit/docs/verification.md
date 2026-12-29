@@ -180,7 +180,7 @@ gates:
     command: go vet ./...
   - id: suite
     kind: test
-    command: go test ./... -count=1 -race -p 2 -json
+    command: go test ./... -count=1 -shuffle=on -json
 ```
 
 The example assumes a project-supplied formatting script. Use check-only commands that exit non-zero on violations. The runner exports `FACTORY_BASE` (merge base) and `FACTORY_HEAD` (commit under test). Use those in repository scripts to limit formatting to changed files, exclude generated files and preserve full checks such as `go vet ./...`. A command that only lists violations needs a wrapper that fails when the list is nonempty.
@@ -258,9 +258,7 @@ and JSON diagnostics. The `cargo` profile runs formatting, Clippy, Rust and docu
 {"targets":[{"repositories":["orders"],"ci":"cargo","extraGates":[{"id":"local-check","kind":"custom","command":"./tools/check.sh"}]}]}
 ```
 
-Use `kotlin-check` for `scripts/check.sh`,
-`spec-check` for `python3 ci/check_specs.py` or `declared` to keep the caller's
-commands. Extra gates remain required as declared. Successful custom scripts
+Use `declared`, the default, to keep the caller's commands. Extra gates remain required as declared. Successful custom scripts
 cannot substitute for measured test counts. Failures include safe test and package
 names and diagnostic hints when available. Unknown failures stay unclassified.
 
@@ -457,7 +455,7 @@ commit is identified explicitly and earns no credit. After a repair, reviewers
 get the new commit’s final receipts. An unchanged commit still needs passing
 final gates. The kit does not repeat the council just to show later results.
 
-List screenshots in the ticket YAML or Squeeze brief before launching. Use
+List screenshots in the ticket YAML or JSON brief before launching. Use
 exact, case-sensitive paths from the repository root. A filename in prose,
 a PR writer's link or an image that a builder adds cannot grant permission.
 If a ticket was launched without its list, add the paths in an
@@ -465,8 +463,8 @@ If a ticket was launched without its list, add the paths in an
 
 ```yaml
 screenshots:
-  - portal/uat/baselines/account-desktop.png
-  - portal/uat/baselines/account-mobile.png
+  - web/screenshots/account-desktop.png
+  - web/screenshots/account-mobile.png
 ```
 
 Use synthetic data suitable for sharing with the configured reviewers.
@@ -721,8 +719,6 @@ repetitions and cleanup. Changing this keyword never extends the gate.
 
 ## Optional stack conventions
 
-The `kotlin-check` preset runs `scripts/check.sh` and `spec-check` runs
-`python3 ci/check_specs.py`. Choose `declared` and provide your project's own
-commands when those conventions do not apply. The opt-in `swift-policy`
-heuristic checks for direct `APIClient.shared` access in `AppStore*` files.
-Enable it only when those names describe your architecture.
+The opt-in `swift-policy` check also reports direct use of a shared API object in
+files you choose. The profile must list both, or state an empty list, in
+[`sharedApi`](../skills/learn-repo/ANALYSIS.md#how-checks-run).

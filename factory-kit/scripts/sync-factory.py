@@ -36,6 +36,11 @@ def sources():
 
 
 
+def reserved(rel):
+    """The controller owns integrations/. Sync never installs, changes or removes a file there."""
+    return [part.lower() for part in Path(rel).parts[:1]] == ["integrations"]
+
+
 def safe(root, rel):
     path = root / rel
     if path.resolve() != path or root not in path.parents or path.is_symlink():
@@ -81,7 +86,8 @@ def runtime_files(files, stage):
                                "    reservationId:\n      type: string\n      minLength: 36")
             text = replace_one(text,"  required:\n    - workItem","  required:\n    - reservationId\n    - workItem")
             text = text.replace("@rogueco/factory-kit/delivery", behavior)
-            text = text.replace("bash skills/setup-factory/", "bash " + skills + "/setup-factory/")
+            # A command can run a kit helper, or pass its folder to a controller's own script.
+            text = re.sub(r"(?<=[ '\"])skills/setup-factory(?=[ '\"/\n])", skills + "/setup-factory", text)
         elif rel.endswith("/factory_kit.ts"):
             dest = layout + "factory_runtime_" + revision + ".ts"
             text = replace_one(text, 'type: "@rogueco/factory-kit/delivery"', 'type: "' + behavior + '"')
@@ -165,14 +171,17 @@ def install(src, dst):
 
 def launch_only(changes):
     # The builder invokes factory.ts impact and helpers under skills/ at runtime.
-    return all(rel in {str(LOCK), "README.md", "RELEASE_NOTES.md", "scripts/squeeze.ts",
+    return all(rel in {str(LOCK), "README.md", "RELEASE_NOTES.md", "scripts/ticket.ts",
                        "scripts/sync-factory.py", "scripts/test_sync.py", "scripts/test_cleanup.py",
                        "scripts/test_workflow.py"} or
                (rel.startswith("docs/") and rel.endswith((".md", ".html"))) or
                re.fullmatch(r"scripts/[a-z_]+_test\.ts", rel) for rel in changes)
 
 
-def transaction(root, changes, retained=(), parallel=False):
+def transaction(root, changes, retained=(), parallel=False, retired=()):
+    for rel in changes:
+        if reserved(rel):
+            raise SystemExit("Refusing to manage a controller integration: " + rel)
     hot = launch_only(changes) and (root / LOCK).is_file()
     if parallel:
         if set(changes) - set(retained) - {str(LOCK), "deno.json"}:
@@ -194,12 +203,15 @@ def transaction(root, changes, retained=(), parallel=False):
         else:
             before[rel] = None
     after = {rel: digest(src) if src else None for rel, src in changes.items()}
-    (backup / "index.json").write_text(json.dumps(dict(before=before, after=after, retained=list(retained))))
+    (backup / "index.json").write_text(json.dumps(dict(before=before, after=after, retained=list(retained),
+                                                 retired=list(retired))))
     print("Restore point", key)
     written = []
     try:
         # Publish the task pointer only after all immutable dependencies exist.
-        for rel in sorted(changes, key=lambda k: (k not in retained, k == "deno.json")):
+        # Remove a retired file only after no task points to it. Write the lock last, so
+        # that an interrupted installation can be repeated.
+        for rel in sorted(changes, key=lambda k: (k == str(LOCK), k in retired, k not in retained, k == "deno.json")):
             src = changes[rel]
             dst = safe(root, rel)
             if (digest(dst) if dst.exists() else None) != before[rel]:
@@ -230,24 +242,39 @@ def fingerprint(files):
     return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
 
 
+REPORTER = re.compile(r"integrations/[a-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*\.sh")
+
+
+def lifecycle_inserts(reporter):
+    """Workflow steps that call a controller's own script when a delivery starts and ends."""
+    inserts = json.loads((KIT / "skills/setup-factory/lifecycle.json").read_text())
+    return {key: replace_one(text, "@REPORTER@", reporter) for key, text in inserts.items()}
+
+
 def render(root, stage, artifacts=None, retain=()):
     """Only the controller supplies installation settings. Ticket input never enters here."""
     path = safe(root, POLICY)
     policy = json.loads(path.read_text()) if path.exists() else {}
-    flags = {"modelsLayout", "projectReadme", "localNames", "guidedDefault", "squeezeReporting", "draftPullRequests"}
-    if (policy.keys() - flags - {"extraReadOnlyDirs", "deliveryInserts"} or
-            any(type(policy[k]) is not bool for k in flags & policy.keys())):
-        raise SystemExit("Invalid kit-local.json settings")
+    flags = {"modelsLayout", "projectReadme", "localNames", "guidedDefault", "draftPullRequests"}
+    invalid = policy.keys() - flags - {"extraReadOnlyDirs", "deliveryInserts", "lifecycleReporter"}
+    invalid |= {k for k in flags & policy.keys() if type(policy[k]) is not bool}
+    if invalid:
+        raise SystemExit("Invalid kit-local.json settings: " + ", ".join(sorted(invalid)))
     dirs = policy.get("extraReadOnlyDirs", [])
     if not isinstance(dirs, list) or not all(isinstance(d, str) and Path(d).is_absolute() for d in dirs):
         raise SystemExit("Expected absolute read-only directories")
     inserts = policy.get("deliveryInserts", {})
     if not isinstance(inserts, dict) or inserts.keys() - {"inputs", "preflight", "jobs"}:
         raise SystemExit("Unknown workflow insertion point")
-    if policy.get("squeezeReporting"):
+    if "lifecycleReporter" in policy:
+        reporter = policy["lifecycleReporter"]
+        if not isinstance(reporter, str) or not REPORTER.fullmatch(reporter):
+            raise SystemExit("Expected lifecycleReporter to be integrations/NAME/report.sh")
         if inserts:
-            raise SystemExit("Reconcile custom delivery inserts before enabling Squeeze reporting")
-        inserts = json.loads((KIT / "skills/setup-factory/squeeze.json").read_text())
+            raise SystemExit("Reconcile custom delivery inserts before enabling a lifecycle reporter")
+        if not safe(root, reporter).is_file():
+            raise SystemExit("Missing lifecycle reporter " + reporter)
+        inserts = lifecycle_inserts(reporter)
     layout = "models" if policy.get("modelsLayout") else "behaviors"
     other = "behaviors" if layout == "models" else "models"
     if (root / "extensions" / other / "factory_kit.ts").exists():
@@ -255,6 +282,8 @@ def render(root, stage, artifacts=None, retain=()):
     files = {}
     raw = {}
     for rel, src in sources():
+        if reserved(rel):
+            raise SystemExit("Refusing to manage a controller integration: " + rel)
         raw[rel] = digest(src)
         if rel == "README.md" and policy.get("projectReadme"):
             continue
@@ -329,7 +358,7 @@ def parallel(root, stage, files, new, artifacts, retain):
     if current["policyHash"] != new["policyHash"]:
         raise SystemExit("Installation policy changed. Use a full sync.")
     version = new["runtime"]["revision"]
-    entry = ("factory", "squeeze", "coordinate", "orchestrate", "signal")
+    entry = ("factory", "ticket", "coordinate", "orchestrate", "signal")
     layout = "models" if "extensions/models/factory_kit.ts" in files else "behaviors"
     config = json.loads(safe(root, "deno.json").read_text())
     tasks = json.loads(files["deno.json"].read_text())["tasks"]
@@ -347,7 +376,13 @@ def parallel(root, stage, files, new, artifacts, retain):
         src.write_text(text)
         artifacts[dest] = src
         config["tasks"][task] = replace_one(tasks[task], path, dest)
-    # Leave every existing task other than these launcher entry points untouched.
+    # A task for a launcher that the kit no longer ships would run against the wrong runtime.
+    # Its file stays for legacy deliveries. Leave every other existing task untouched.
+    gone = current["files"].keys() - files.keys()
+    for task, command in list(config["tasks"].items()):
+        used = re.findall(r"(?:factory/launchers/[0-9a-f]{16}|scripts)/[\w.-]+", command)
+        if task not in entry and any(rel in gone or rel.startswith("factory/launchers/") for rel in used):
+            del config["tasks"][task]
     config_path = stage / "next-deno.json"
     config_path.write_text(json.dumps(config, indent=2)+"\n")
     expected = dict(current["files"], **{"deno.json": digest(config_path)})
@@ -390,12 +425,15 @@ def reconcile(root, args, files, new, artifacts):
         backup = safe(root, ".swamp/kit-backups/" + key)
         index = json.loads(safe(backup, "index.json").read_text())
         changes = {}
+        # A restore point can hold files that only the installed or the previous kit manages.
+        managed = files.keys() | old.keys() | set(index.get("retired", []))
+        # The first installation can replace files that no lock ever listed, and it saved their contents.
+        first = str(LOCK) in index["after"] and not index["before"].get(str(LOCK))
         for rel, expected in index["after"].items():
             if rel in index.get("retained", []):
                 continue
-            if rel not in files and rel not in {
-                    str(LOCK), str(POLICY), "skills/verification-registry.json",
-                    ".agents/skills/verification-registry.json", "implementation/factory-kit.inputs.example.yaml"}:
+            if (rel not in managed and not (first and index["before"].get(rel))
+                    and rel not in {str(LOCK), str(POLICY), "skills/verification-registry.json"}):
                 raise SystemExit("Unmanaged path in backup: " + rel)
             dst = safe(root, rel)
             if (digest(dst) if dst.exists() else None) != expected:
@@ -434,12 +472,31 @@ def reconcile(root, args, files, new, artifacts):
         for rel, expected_old in old.items():
             if digest(safe(root,rel)) != new["localOverrides"].get(rel,expected_old):
                 raise SystemExit("Local change before parallel activation: " + rel)
-    if old.keys() - files.keys():
-        raise SystemExit("Review retired files before sync")
-    if not changes and current.get("syncedAt") and current == dict(new, syncedAt=current["syncedAt"]):
+    retired = set(getattr(args, "retire", ()))
+    for rel in sorted(retired):
+        if reserved(rel):
+            raise SystemExit("Refusing to manage a controller integration: " + rel)
+        if rel in files:
+            raise SystemExit("Cannot retire a file that the kit still ships: " + rel)
+        if not re.fullmatch("[0-9a-f]{64}", str(old.get(rel))):
+            raise SystemExit("Cannot retire a file that is not in the kit lock: " + rel)
+        dst = safe(root, rel)
+        # A file that is already gone only needs to leave the lock.
+        if dst.exists() and (not dst.is_file() or digest(dst) != old[rel]):
+            raise SystemExit("Reconcile local edits before retiring " + rel)
+    unshipped = sorted(old.keys() - files.keys() - retired)
+    if unshipped:
+        raise SystemExit("Review retired files before sync. The kit no longer ships them. "
+                         "Add --retire for each one to remove it:\n" + "\n".join(unshipped))
+    if not changes and not retired and current.get("syncedAt") and current == dict(new, syncedAt=current["syncedAt"]):
         print("Current.", len(files), "managed files.")
         return
-    print("\n".join(rel for rel in changes if rel not in artifacts) or "Refresh lock only")
+    print("\n".join([rel for rel in changes if rel not in artifacts] + ["Retire " + rel for rel in sorted(retired)])
+          or "Refresh lock only")
+    if "deno.json" in changes and "deno.json" in old:
+        before, after = (json.loads(path.read_text())["tasks"] for path in (root / "deno.json", changes["deno.json"]))
+        for task in sorted(before.keys() - after.keys()):
+            print("Remove task", task)
     if set(changes).intersection(artifacts):
         print("Install runtime", new["runtime"]["revision"], "alongside previous runtimes")
     if not args.apply:
@@ -458,7 +515,8 @@ def reconcile(root, args, files, new, artifacts):
         new["syncedAt"] = datetime.now(timezone.utc).isoformat()
         record.write_text(json.dumps(new, indent=2, sort_keys=True) + "\n")
         changes[str(LOCK)] = record
-        transaction(root, changes, set(changes).intersection(artifacts), getattr(args, "parallel", False))
+        changes.update(dict.fromkeys(retired))
+        transaction(root, changes, set(changes).intersection(artifacts), getattr(args, "parallel", False), retired)
 
 
 def main():
@@ -470,6 +528,8 @@ def main():
     parser.add_argument("--retain", action="append", default=[], help="Retain an explicitly reviewed local module, lock or test in a parallel revision")
     parser.add_argument("--migrate-override", action="append", default=[],
                         help="Replace an unchanged previous parallel override with the reviewed controller projection")
+    parser.add_argument("--retire", action="append", default=[], metavar="PATH",
+                        help="Remove an unchanged managed file that the kit no longer ships. Repeat for more")
     parser.add_argument("--parallel", action="store_true", help="Install a parallel runtime and activate new launcher tasks")
     parser.add_argument("--queue", action="store_true", help="Reserve maintenance and wait for legacy runs")
     parser.add_argument("--cancel-queue", action="store_true", help="Cancel the exact pending pin")
@@ -481,6 +541,8 @@ def main():
         parser.error("Override migration requires a full installation")
     if args.retain and not args.parallel and set(args.retain) != {"deno.lock"}:
         parser.error("Only a local dependency lock can be retained in a full installation")
+    if args.retire and (args.parallel or args.restore or args.cancel_queue):
+        parser.error("Retiring files requires a full installation. A parallel one keeps them for legacy runs")
     if args.parallel and (args.queue or args.cancel_queue or args.restore):
         parser.error("A parallel installation cannot queue, cancel or restore")
     if (args.queue or args.cancel_queue) and (not args.pin or args.restore or args.queue and args.cancel_queue):

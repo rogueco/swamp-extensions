@@ -48,3 +48,6 @@ kit-local.json
 kit.lock.json
 dashboard.json
 lifecycle-walkthrough.html
+
+# Ticket sources and lifecycle reporters belong to each controller
+integrations/

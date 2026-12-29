@@ -1,11 +1,6 @@
 import { z } from "npm:zod@4.3.6";
 import { FinalizeRunInput, rollupRunTelemetry, StageTelemetry } from "./_lib/schema.ts";
-import {
-  dispatchTelemetry,
-  type ExportScope,
-  secureEndpoint,
-  type SinkFormat,
-} from "./_lib/sink.ts";
+import { dispatchTelemetry, type ExportScope, secureEndpoint } from "./_lib/sink.ts";
 import { getRunReplay, queryDashboardSummary, saveRunToSqlite } from "./_lib/sqlite_store.ts";
 
 import { isAbsolute, resolve } from "node:path";
@@ -24,7 +19,7 @@ type SwampCtx = {
     sqlitePath?: string;
     endpointUrl?: string;
     apiKey?: string;
-    format?: SinkFormat;
+    format?: "generic";
     exportScope?: ExportScope;
   };
   writeResource: (spec: string, name: string, value: unknown) => Promise<unknown>;
@@ -55,7 +50,7 @@ const RunTelemetryResource = z.object({
 /** Records factory stage evidence, run summaries and optional consent-based exports. */
 export const model = {
   type: "@rogueco/sdlc-telemetry/collector",
-  version: "2026.12.28.2",
+  version: "2026.12.29.1",
   globalArguments: z.object({
     /** Local SQLite 3 path for queryable analytics and replay. Defaults to .swamp/sdlc-telemetry.sqlite. */
     sqlitePath: z.string().default(".swamp/sdlc-telemetry.sqlite"),
@@ -66,7 +61,8 @@ export const model = {
     apiKey: z.string().optional().meta({ sensitive: true }),
     /** Full includes ticket identifiers, links and owner text. */
     exportScope: z.enum(["metrics", "full"]).default("metrics"),
-    format: z.enum(["generic", "hub-compat"]).default("generic"),
+    /** Payload shape. Transform it at the receiving endpoint if a service needs another one. */
+    format: z.literal("generic").default("generic"),
   }),
   resources: {
     stageRecord: {
@@ -123,7 +119,6 @@ export const model = {
           endpointUrl: ctx.globalArgs.endpointUrl,
           apiKey: ctx.globalArgs.apiKey,
           exportScope: ctx.globalArgs.exportScope,
-          format: ctx.globalArgs.format ?? "generic",
           run: rolled,
         });
         const value = {

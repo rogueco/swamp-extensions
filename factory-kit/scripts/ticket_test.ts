@@ -1,6 +1,7 @@
-import { realPath, resolve } from "../extensions/behaviors/_lib/platform.ts";
+import { realPath, resolve, shell } from "../extensions/behaviors/_lib/platform.ts";
 import { assertEquals, assertRejects, assertThrows } from "@std/assert";
-import { blockStoppedDelivery, checkBinding, prepare, restartInputs } from "./squeeze.ts";
+import { blockStoppedDelivery, prepare, restartInputs, verifyTicket } from "./ticket.ts";
+import { deliveryInputs, Profile, refuseLauncherTicket } from "./factory.ts";
 import { claim, loadNodeStates, openDb, syncManifestToDb } from "./orchestrate.ts";
 import { computeDispatchPlan, parseRolloutManifest } from "../extensions/behaviors/_lib/rollout.ts";
 
@@ -13,7 +14,7 @@ const brief = {
 const target = {
   name: "service",
   project: "EX",
-  squeeze: "example",
+  ticketOptions: { board: "api" },
   kind: "backend",
   repoPath: "../api",
   stage5Gates: [{ id: "suite", kind: "test", command: "make test" }],
@@ -23,10 +24,15 @@ const profile = {
   project: { name: "example" },
   delivery: { defaultLane: "guided" },
   targets: [target],
-  squeeze: { instructions: "Synthetic data only", workflow: "example-opus", workRoot: "work" },
+  tickets: {
+    instructions: "Synthetic data only",
+    workRoot: "work",
+    source: "integrations/example/source.sh",
+    options: { tracker: "example", board: "main" },
+  },
 };
 
-Deno.test("Squeeze uses profile authority, including instructions, issue routing and mode", async () => {
+Deno.test("a ticket uses profile authority, including instructions, context, routing and mode", async () => {
   const root = await Deno.makeTempDir();
   try {
     const { inputs } = await prepare(root, profile, "EX-42", brief);
@@ -38,8 +44,7 @@ Deno.test("Squeeze uses profile authority, including instructions, issue routing
     for (const path of ["../leak.png", "/root.png", "uat/*.png", ".git/file.png"]) {
       await assertRejects(() => prepare(root, profile, "EX-42", { ...brief, screenshots: [path] }));
     }
-    assertEquals(inputs.hubProject, "example");
-    assertEquals(inputs.hubWorkflow, "example-opus");
+    assertEquals(inputs.ticketContext, { tracker: "example", board: "api" });
     assertEquals(inputs.workItem, "ex-42");
     assertEquals(inputs.lane, "guided");
     assertEquals(inputs.ticketBrief, "No data\nSynthetic data only");
@@ -65,18 +70,270 @@ Deno.test("Squeeze uses profile authority, including instructions, issue routing
     await Deno.remove(root);
   }
 });
-Deno.test("Squeeze checks the advertised workflow, queue completeness and duplicate issue", () => {
-  const ready = {
-    inventory: { complete: true },
-    workflows: ["build"],
-    projects: [{ key: "EX" }],
-    queuedOrBlockedRuns: [{ issueKey: "EX-2" }],
-  };
-  checkBinding(ready, "EX-1", "build");
-  assertThrows(() => checkBinding(ready, "EX-2", "build"));
-  assertThrows(() => checkBinding(ready, "EX-1", "other"));
-  assertThrows(() => checkBinding({ ...ready, inventory: { complete: false } }, "EX-1", "build"));
+Deno.test("tickets launch with no source, and only a tracked target may use a configured one", async () => {
+  const root = await realPath(await Deno.makeTempDir());
+  try {
+    const { ticketOptions: _, ...plain } = target;
+    const { tickets, ...bare } = { ...profile, targets: [plain] };
+    const { inputs } = await prepare(root, bare, "EX-42", brief);
+    assertEquals([inputs.workItem, inputs.issueKey, inputs.ticketBrief], [
+      "ex-42",
+      "EX-42",
+      "No data",
+    ]);
+    assertEquals("ticketContext" in inputs, false);
+    assertEquals(inputs.worktreeRoot.startsWith(resolve(root, "../.factory-worktrees")), true);
+    await refuseLauncherTicket(root, bare, "service", inputs);
+    // Without a source the options still reach the lifecycle reporter.
+    const { source: _source, ...unchecked } = tickets;
+    const passed = { ...bare, tickets: unchecked, targets: [target] };
+    assertEquals((await prepare(root, passed, "EX-42", brief)).inputs.ticketContext, {
+      tracker: "example",
+      board: "api",
+    });
+    await refuseLauncherTicket(root, passed, "service", inputs);
+    // A target cannot skip the source by leaving out ticketOptions.
+    const skipped = { ...profile, targets: [plain] };
+    await assertRejects(() => prepare(root, skipped, "EX-42", brief), Error, "ticketOptions");
+    // An empty set of options is a tracked target with nothing to pass on.
+    const empty = {
+      ...profile,
+      tickets: { workRoot: "work", source: tickets.source },
+      targets: [{ ...target, ticketOptions: {} }],
+    };
+    assertEquals("ticketContext" in (await prepare(root, empty, "EX-42", brief)).inputs, false);
+    for (const tracked of [profile, empty]) {
+      await assertRejects(
+        () => refuseLauncherTicket(root, tracked, "service", inputs),
+        Error,
+        "deno task ticket",
+      );
+    }
+    for (const issueKey of ["EX-43", "BAD-42", undefined]) {
+      const ticket = { ...brief, workItem: "ex-42", issueKey };
+      await assertRejects(() => deliveryInputs(root, profile, "service", ticket), Error, "match");
+    }
+    for (
+      const source of [
+        "../source.sh",
+        "scripts/source.sh",
+        "integrations/source.sh",
+        "integrations/example/../../source.sh",
+        "/integrations/example/source.sh",
+        "integrations/example/source.ts",
+        "integrations/example/source.sh; id",
+      ]
+    ) {
+      const changed = { ...profile, tickets: { ...tickets, source } };
+      assertEquals(Profile.safeParse(changed).success, false, source);
+    }
+    const rooted = (workRoot?: string, name = "service") => ({
+      ...profile,
+      tickets: { ...tickets, workRoot },
+      targets: [{ ...target, name }],
+    });
+    for (const [path, folder] of [[undefined, "work"], [".trees/a/b.c", ".trees/a/b.c"]]) {
+      const { inputs } = await prepare(root, rooted(path), "EX-42", brief);
+      assertEquals(inputs.worktreeRoot, resolve(root, folder!, "service"));
+    }
+    for (
+      const path of [
+        ...["", ".", "..", "/work", "work/", "work//a", "work/..", "../work", "./work", "a/b/c/d"],
+        ...["work.", "work\\a", "C:/work", "-work", "wo rk", "SKILLS~1", "work\n"],
+        ...["integrations", "factory/a", "skills", "skills-r0123", "Skills-Runtime", "extensions"],
+        ...["workflows", "models", "scripts", "docs", "formal", "vaults", "grants", "scorecards"],
+        ...[".git", ".GIT/a", ".swamp", ".agents", ".claude", "Factory", "DOCS/a"],
+      ]
+    ) assertEquals(Profile.safeParse(rooted(path)).success, false, path);
+    // The target name becomes a folder, whether or not the target has a source.
+    for (
+      const changed of [rooted("work", "../api"), {
+        ...passed,
+        targets: [{ ...plain, name: "../api" }],
+      }]
+    ) {
+      await assertRejects(() => prepare(root, changed, "EX-42", brief), Error, "folder name");
+    }
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
 });
+
+Deno.test("factory deliver leaves rollout tickets to the ticket launcher", async () => {
+  const root = await realPath(await Deno.makeTempDir());
+  try {
+    const { ticketOptions: _, ...plain } = target;
+    const config = (resolveBranches: boolean) => ({
+      schemaVersion: 2,
+      project: profile.project,
+      delivery: profile.delivery,
+      targets: [plain],
+      rollout: { manifest: "rollout.yaml", resolveBranches },
+    });
+    await Deno.writeTextFile(
+      root + "/rollout.yaml",
+      `
+name: sample
+targets: {service: {repoPath: ../api}}
+nodes:
+  - {id: first, target: service, ticketRef: EX-1}
+`,
+    );
+    for (const branches of [true, false]) {
+      const check = (workItem: string, issueKey?: string) =>
+        refuseLauncherTicket(root, config(branches), "service", { workItem, issueKey });
+      await check("ex-2", "EX-2");
+      await assertRejects(() => check("ex-1"), Error, "in the rollout");
+      await assertRejects(() => check("ex-2", "EX-1"), Error, "in the rollout");
+    }
+    // Publication could not resolve this work item, so stop before the build.
+    await assertRejects(
+      () => refuseLauncherTicket(root, config(true), "service", { workItem: "fix-readme" }),
+      Error,
+      "ticket key",
+    );
+    await refuseLauncherTicket(root, config(false), "service", { workItem: "fix-readme" });
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("Design Only starts without a ticket key, and no mode bypasses the launcher", async () => {
+  const root = await realPath(await Deno.makeTempDir());
+  try {
+    const { ticketOptions: _, ...plain } = target;
+    const config = (defaults: { delivery?: string; project?: string } = {}) => ({
+      schemaVersion: 2,
+      project: { name: "example", defaultLane: defaults.project },
+      delivery: { defaultLane: defaults.delivery },
+      targets: [plain],
+      rollout: { manifest: "rollout.yaml", resolveBranches: true },
+    });
+    await Deno.writeTextFile(
+      root + "/rollout.yaml",
+      `
+name: sample
+targets: {service: {repoPath: ../api}}
+nodes:
+  - {id: first, target: service, ticketRef: EX-1}
+`,
+    );
+    const check = (raw: unknown, workItem: string, lane?: typeof lanes[number]) =>
+      refuseLauncherTicket(root, raw, "service", { workItem, lane });
+    const lanes = ["design-only", "guided", "delegated", "full-delivery"] as const;
+    // It never publishes, so it needs no branch. The mode can also come from the profile.
+    await check(config(), "fix-readme", "design-only");
+    await check(config({ delivery: "design-only" }), "fix-readme");
+    await check(config({ project: "design-only" }), "fix-readme");
+    await check(config({ delivery: "guided" }), "fix-readme", "design-only");
+    // A mode that builds still needs a key, whatever the profile's default is.
+    for (const lane of lanes.slice(1)) {
+      const raw = config({ delivery: "design-only" });
+      await assertRejects(() => check(raw, "fix-readme", lane), Error, "ticket key");
+    }
+    const guided = config({ delivery: "guided", project: "design-only" });
+    await assertRejects(() => check(guided, "fix-readme"), Error, "ticket key");
+    await assertRejects(() => check(config(), "fix-readme"), Error, "ticket key");
+    const tracked = { ...profile, rollout: config().rollout };
+    for (const lane of lanes) {
+      await assertRejects(() => check(config(), "ex-1", lane), Error, "in the rollout");
+      await assertRejects(() => check(tracked, "fix-readme", lane), Error, "ticket source");
+    }
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("factory deliver names a missing rollout file in every mode", async () => {
+  const root = await realPath(await Deno.makeTempDir());
+  try {
+    const { ticketOptions: _, ...plain } = target;
+    for (const resolveBranches of [true, false]) {
+      const raw = {
+        schemaVersion: 2,
+        project: profile.project,
+        delivery: profile.delivery,
+        targets: [plain],
+        rollout: { manifest: "rollout.yaml", resolveBranches },
+      };
+      for (const lane of ["design-only", "guided", "delegated", "full-delivery"] as const) {
+        const error = await assertRejects(
+          () => refuseLauncherTicket(root, raw, "service", { workItem: "ex-9", lane }),
+          Error,
+        );
+        assertEquals(error.message, "Missing rollout file rollout.yaml");
+      }
+    }
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("a ticket source can pass or refuse a launch, and a faulty one stops it", async () => {
+  const root = await realPath(await Deno.makeTempDir());
+  const dir = root + "/integrations/example", sh = await shell();
+  const request = {
+    key: "EX-42",
+    workItem: "ex-42",
+    target: "service",
+    lane: "guided",
+    context: { board: "$(touch injected) 'quoted'" },
+  };
+  const run = (name: string, input = request, timeoutMs?: number) =>
+    verifyTicket(root, "integrations/example/" + name + ".sh", input, sh, timeoutMs);
+  const write = (name: string, code: string) => Deno.writeTextFile(dir + "/" + name + ".sh", code);
+  // Git's sh names folders /c/a/b, which Windows cannot open. pwd -W prints C:/a/b.
+  const pwd = Deno.build.os === "windows" ? "pwd -W" : "pwd";
+  try {
+    await Deno.mkdir(dir, { recursive: true });
+    await write(
+      "passing",
+      `printf '%s\\n' "$(${pwd})" "$#" "$1" > seen; cat >> seen; printf '{"key":"EX-42"}'`,
+    );
+    await run("passing");
+    // The key and context arrive only on stdin, and the script runs from the controller root.
+    const [cwd, count, action, input] = (await Deno.readTextFile(root + "/seen")).split("\n");
+    assertEquals([await realPath(cwd), count, action], [root, "1", "verify"]);
+    assertEquals(JSON.parse(input), { version: 1, ...request });
+    await assertRejects(() => Deno.lstat(root + "/injected"), Deno.errors.NotFound);
+    // It may answer without reading a large input.
+    await write("unread", `printf '{"key":"EX-42"}'`);
+    await run("unread", { ...request, context: { board: "x".repeat(300_000) } });
+    for (
+      const [name, code, message] of [
+        ["refusing", `printf '{"key":"EX-42"}'; exit 3`, "stopped this launch"],
+        ["other", `printf '{"key":"EX-43"}'`, "another ticket"],
+        ["null", "echo null", "another ticket"],
+        ["silent", ":", "did not print JSON"],
+        ["text", "echo EX-42", "did not print JSON"],
+        ["loud", "while :; do echo 0123456789012345678901234567890123456789; done", "64 KB"],
+      ]
+    ) {
+      await write(name, code);
+      await assertRejects(() => run(name), Error, message);
+    }
+    await write("slow", "exec sleep 30");
+    const started = Date.now();
+    await assertRejects(() => run("slow", request, 300), Error, "too long");
+    assertEquals(Date.now() - started < 10_000, true);
+    await assertRejects(() => run("absent"), Error, "Missing ticket source");
+    await Deno.mkdir(dir + "/folder.sh");
+    await assertRejects(() => run("folder"), Error, "Redirected ticket source");
+    if (Deno.build.os !== "windows") {
+      await Deno.symlink(dir + "/passing.sh", dir + "/linked.sh");
+      await assertRejects(() => run("linked"), Error, "Redirected ticket source");
+      await Deno.symlink(dir, root + "/integrations/redirected");
+      await assertRejects(
+        () => verifyTicket(root, "integrations/redirected/passing.sh", request, sh),
+        Error,
+        "Redirected ticket source",
+      );
+    }
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
 Deno.test("rollout reservations enforce release gates, shared locks, pause, manifest and exact routing", () => {
   const db = openDb(":memory:");
   try {
@@ -300,6 +557,32 @@ Deno.test("restart pins the prior stopped run, original repository, approved byt
       const raised = { ...inputs, [risk]: true };
       await assertRejects(() => restartInputs(raised, options, read), Error, changed);
     }
+    const context = "Restart differs from previous ticketContext";
+    const notices: string[] = [];
+    const compare = (before: unknown, now: Record<string, string> | undefined) => {
+      Object.assign(old.inputs, { ticketContext: before });
+      const next = { ...inputs, ticketContext: now };
+      return restartInputs(next, options, read, 0, (text) => notices.push(text));
+    };
+    await compare({ board: "api", tracker: "a" }, { tracker: "a", board: "api" });
+    // Swamp records an omitted context as an empty one.
+    await compare({}, undefined);
+    await compare(undefined, undefined);
+    for (
+      const [before, now] of [
+        [{ board: "api" }, { board: "other" }],
+        [{ board: "api" }, { board: "api", tracker: "a" }],
+        [{ board: "api" }, undefined],
+      ]
+    ) await assertRejects(() => compare(before, now), Error, context);
+    assertEquals(notices, []);
+    // With nothing recorded, the owner's approval of the restart covers the new options.
+    for (const before of [undefined, {}]) {
+      const restart = await compare(before, { board: "api" });
+      assertEquals("ticketContext" in restart, false);
+      assertEquals(notices.splice(0).length, 1);
+    }
+    await compare(inputs.ticketContext, inputs.ticketContext);
     await Deno.writeTextFile(tree + "/dirty", "uncommitted");
     await assertRejects(() => check());
   } finally {
@@ -394,7 +677,21 @@ Deno.test("unattended restarts need the controller's setting, an authorised desi
       "watchOutFor",
     );
     assertEquals((await start(once, 3)).restartFrom, once.last);
+    // Nobody approves an unattended restart, so options that the last run lacked stop it.
+    for (const ticketContext of [undefined, {}]) {
+      const bare = chain([full], approved, { ticketContext });
+      await assertRejects(() => start(bare, 3), Error, "recorded no ticket options");
+      await start(bare, 3, "guided");
+      await start(chain(["delegated"], approved, { ticketContext }), 3, "delegated");
+    }
     assertEquals((await start(chain([full, full, full]), 3)).designNoteMarkdown, "abc\n");
+    for (const lane of [full, "guided", "delegated"] as const) {
+      const run = (ticketContext: unknown) => chain([lane], approved, { ticketContext });
+      await start(run({ board: "api", tracker: "example" }), 3, lane);
+      for (const other of [{ board: "api" }, { board: "main", tracker: "example" }]) {
+        await assertRejects(() => start(run(other), 3, lane), Error, "previous ticketContext");
+      }
+    }
     const limit = "restart limit reached (3)";
     await assertRejects(() => start(chain([full, full, full, full]), 3), Error, limit);
     await assertRejects(() => start(chain([full, "guided", "guided", full]), 3), Error, limit);
@@ -586,16 +883,26 @@ nodes:
 import { parentNumber, verifyParentHead } from "../extensions/behaviors/_lib/stacked.ts";
 import { publicationTarget } from "../extensions/behaviors/_lib/publication.ts";
 
-Deno.test("a reviewed stack inherits one target, checks parent evidence and publishes to the same base", async () => {
-  const root = await Deno.realPath(await Deno.makeTempDir());
-  const db = openDb(":memory:");
-  try {
-    const config = {
-      ...profile,
-      targets: [{ ...target, repositoryUrl: "https://github.com/example/api" }],
-      rollout: { manifest: "rollout.yaml", resolveBranches: true },
-    };
-    const yaml = `
+for (const source of [true, false]) {
+  Deno.test(
+    "a reviewed stack inherits one target, checks parent evidence and publishes to the same base " +
+      (source ? "with a ticket source" : "with no ticket source"),
+    async () => {
+      const root = await Deno.realPath(await Deno.makeTempDir());
+      const db = openDb(":memory:");
+      try {
+        const { ticketOptions, ...plain } = target, { tickets, ...bare } = profile;
+        const config = {
+          ...bare,
+          ...(source ? { tickets } : {}),
+          targets: [{
+            ...plain,
+            ...(source ? { ticketOptions } : {}),
+            repositoryUrl: "https://github.com/example/api",
+          }],
+          rollout: { manifest: "rollout.yaml", resolveBranches: true },
+        };
+        const yaml = `
 name: sample
 defaults: {lane: guided}
 targets: {service: {repoPath: ../api}}
@@ -603,68 +910,77 @@ nodes:
   - {id: first, target: service, ticketRef: EX-1}
   - {id: child, target: service, ticketRef: EX-2, stackOn: first}
 `;
-    await Deno.writeTextFile(root + "/factory-kit.yaml", JSON.stringify(config));
-    await Deno.writeTextFile(root + "/rollout.yaml", yaml);
-    const { binding, inputs } = await prepare(root, config, "EX-2", brief);
-    const parent = binding.parent!;
-    assertEquals(inputs.sourceBase, "factory/ex-1");
-    assertEquals(inputs.gates?.map((g) => g.id), ["suite"]);
-    await assertRejects(() => prepare(root, config, "EX-2", brief, "other"));
-    const publication = { ...inputs, publicationGates: inputs.gates };
-    await assertRejects(() => publicationTarget(root, { ...publication, sourceBase: "main" }));
-    const manifest = binding.plan!;
-    syncManifestToDb(db, manifest, "rollout.yaml");
-    db.exec(
-      "UPDATE rollout_nodes SET status='pr-ready',branch='factory/ex-1',pr_url='https://github.com/example/api/pull/2' WHERE node_id='first'",
-    );
-    const reserve = (branch?: string) =>
-      claim(
-        db,
-        manifest,
-        "EX-2",
-        "service",
-        "guided",
-        "opus",
-        "medium",
-        false,
-        undefined,
-        undefined,
-        branch,
-      );
-    assertThrows(() => reserve());
-    assertThrows(() => reserve("main"));
-    const row = {
-      status: "pr-ready",
-      branch: parent.branch,
-      pr_url: "https://github.com/example/api/pull/2",
-    };
-    const num = parentNumber(parent, row);
-    assertThrows(() => parentNumber(parent, { ...row, status: "failed" }));
-    assertThrows(() =>
-      parentNumber(parent, { ...row, pr_url: "https://github.com/fork/api/pull/2" })
-    );
-    const repo = { full_name: "example/api" }, sha = "a".repeat(40);
-    const pr = {
-      number: 2,
-      state: "open",
-      merged: false,
-      head: { ref: parent.branch, repo, sha },
-      base: { repo },
-    };
-    const ref = sha + "\trefs/heads/" + parent.branch;
-    assertEquals(verifyParentHead(parent, num, pr, ref), sha);
-    assertThrows(() => verifyParentHead(parent, num, pr, ref.replace(sha, "b".repeat(40))));
-    assertThrows(() =>
-      verifyParentHead(parent, num, {
-        ...pr,
-        head: { ...pr.head, repo: { full_name: "fork/api" } },
-      }, ref)
-    );
-    reserve(parent.branch);
-    await Deno.writeTextFile(root + "/rollout.yaml", yaml.replace("../api", "../different"));
-    await assertRejects(() => prepare(root, config, "EX-2", brief));
-  } finally {
-    db.close();
-    await Deno.remove(root, { recursive: true });
-  }
-});
+        await Deno.writeTextFile(root + "/factory-kit.yaml", JSON.stringify(config));
+        await Deno.writeTextFile(root + "/rollout.yaml", yaml);
+        const { binding, inputs } = await prepare(root, config, "EX-2", brief);
+        const parent = binding.parent!;
+        assertEquals(inputs.sourceBase, "factory/ex-1");
+        if (source) {
+          const loose = {
+            ...config,
+            targets: [{ ...config.targets[0], ticketOptions: undefined }],
+          };
+          await assertRejects(() => prepare(root, loose, "EX-2", brief));
+        }
+        assertEquals(inputs.gates?.map((g) => g.id), ["suite"]);
+        await assertRejects(() => prepare(root, config, "EX-2", brief, "other"));
+        const publication = { ...inputs, publicationGates: inputs.gates };
+        await assertRejects(() => publicationTarget(root, { ...publication, sourceBase: "main" }));
+        const manifest = binding.plan!;
+        syncManifestToDb(db, manifest, "rollout.yaml");
+        db.exec(
+          "UPDATE rollout_nodes SET status='pr-ready',branch='factory/ex-1',pr_url='https://github.com/example/api/pull/2' WHERE node_id='first'",
+        );
+        const reserve = (branch?: string) =>
+          claim(
+            db,
+            manifest,
+            "EX-2",
+            "service",
+            "guided",
+            "opus",
+            "medium",
+            false,
+            undefined,
+            undefined,
+            branch,
+          );
+        assertThrows(() => reserve());
+        assertThrows(() => reserve("main"));
+        const row = {
+          status: "pr-ready",
+          branch: parent.branch,
+          pr_url: "https://github.com/example/api/pull/2",
+        };
+        const num = parentNumber(parent, row);
+        assertThrows(() => parentNumber(parent, { ...row, status: "failed" }));
+        assertThrows(() =>
+          parentNumber(parent, { ...row, pr_url: "https://github.com/fork/api/pull/2" })
+        );
+        const repo = { full_name: "example/api" }, sha = "a".repeat(40);
+        const pr = {
+          number: 2,
+          state: "open",
+          merged: false,
+          head: { ref: parent.branch, repo, sha },
+          base: { repo },
+        };
+        const ref = sha + "\trefs/heads/" + parent.branch;
+        assertEquals(verifyParentHead(parent, num, pr, ref), sha);
+        assertThrows(() => verifyParentHead(parent, num, pr, ref.replace(sha, "b".repeat(40))));
+        assertThrows(() =>
+          verifyParentHead(parent, num, {
+            ...pr,
+            head: { ...pr.head, repo: { full_name: "fork/api" } },
+          }, ref)
+        );
+        reserve(parent.branch);
+        await Deno.writeTextFile(root + "/rollout.yaml", yaml.replace("../api", "../different"));
+        await assertRejects(() => prepare(root, config, "EX-2", brief));
+      } finally {
+        db.close();
+        await Deno.remove(root, { recursive: true });
+      }
+    },
+  );
+}

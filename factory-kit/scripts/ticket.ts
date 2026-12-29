@@ -10,7 +10,7 @@ import { deliveryName, launchDelivery, locked } from "./coordination.ts";
 import { parse } from "jsr:@std/yaml@1.0.5";
 import { z } from "npm:zod@4.3.6";
 import { realPath, resolve } from "../extensions/behaviors/_lib/platform.ts";
-import { deliveryInputs, Profile, Ticket } from "./factory.ts";
+import { deliveryInputs, Profile, Ticket, ticketSource } from "./factory.ts";
 import { claim, openDb } from "./orchestrate.ts";
 import { parseRolloutManifest } from "../extensions/behaviors/_lib/rollout.ts";
 import { Mode } from "../extensions/behaviors/_lib/delivery_modes.ts";
@@ -45,14 +45,19 @@ export async function prepare(
     target = binding.selected;
   }
   const profile = Profile.parse(binding.raw);
-  if (profile.schemaVersion !== 2 || !profile.squeeze) {
-    throw Error("Configure Squeeze in the V2 profile");
-  }
-  if (!/^[A-Z]+-[1-9]\d*$/.test(key)) throw Error("Expected an exact Squeeze identifier");
+  if (profile.schemaVersion !== 2) throw Error("The ticket launcher needs a V2 profile");
+  if (!/^[A-Z]+-[1-9]\d*$/.test(key)) throw Error("Expected an exact ticket key such as EX-123");
+  // A target without ticketOptions must not skip a configured source.
+  const checked = !!profile.tickets?.source, project = key.split("-")[0];
   const options = profile.targets.filter((t) =>
-    t.project === key.split("-")[0] && t.squeeze && (!target || t.name === target)
+    t.project === project && (!checked || t.ticketOptions) && (!target || t.name === target)
   );
-  if (options.length !== 1) throw Error("Select exactly one bound --target for " + key);
+  if (options.length !== 1) {
+    throw Error(
+      "Select exactly one --target with project " + project +
+        (checked ? " and ticketOptions" : "") + " for " + key,
+    );
+  }
   const selected = options[0];
   const lane = Mode.parse(mode ?? profile.delivery.defaultLane ?? profile.project.defaultLane);
   const inputs = await deliveryInputs(root, binding.raw, selected.name, {
@@ -64,36 +69,84 @@ export async function prepare(
   return { profile, selected, inputs, binding };
 }
 
-export function checkBinding(value: unknown, issue: string, workflow: string) {
-  const ready = z.object({
-    inventory: z.object({ complete: z.literal(true) }),
-    projects: z.array(z.object({ key: z.string() })),
-    workflows: z.array(z.string()),
-    queuedOrBlockedRuns: z.array(z.object({ issueKey: z.string().nullable() })),
-  }).parse(value);
-  if (!ready.workflows.includes(workflow)) throw Error("Unknown Squeeze reporting workflow");
-  if (!ready.projects.some((p) => p.key === issue.split("-")[0])) {
-    console.error(
-      "No queue assignment for this project. Hand-started runs use separate project checks.",
-    );
+export type TicketRequest = {
+  key: string;
+  workItem: string;
+  target: string;
+  lane: string;
+  context: Record<string, string>;
+};
+const outputLimit = 64 * 1024;
+/** Run the controller's own script, which decides whether a ticket may start. */
+export async function verifyTicket(
+  root: string,
+  file: string,
+  request: TicketRequest,
+  shell = "bash",
+  timeoutMs = 60_000,
+) {
+  const path = resolve(root, file);
+  try {
+    if (!(await Deno.lstat(path)).isFile || await realPath(path) !== path) {
+      throw Error("Redirected ticket source " + file);
+    }
+  } catch (e) {
+    if (e instanceof Deno.errors.NotFound) throw Error("Missing ticket source " + file);
+    throw e;
   }
-  if (ready.queuedOrBlockedRuns.some((r) => r.issueKey === issue)) {
-    throw Error("Squeeze already has pending work for this issue");
-  }
-}
-async function lookup(model: string, method: string, ...args: string[]) {
-  const r = await new Deno.Command("swamp", {
-    args: ["behavior", "run", model, method, ...args, "--no-telemetry", "--json"],
+  // Ticket data goes only through stdin. The operator sees stderr.
+  const child = new Deno.Command(shell, {
+    args: [file, "verify"],
+    cwd: root,
+    stdin: "piped",
     stdout: "piped",
-    stderr: "null",
-  }).output();
-  if (!r.success) throw Error("Check Squeeze access for " + model);
-  const data = JSON.parse(new TextDecoder().decode(r.stdout));
-  const records = data.dataArtifacts?.filter((a: { attributes: { operation: string } }) =>
-    a.attributes?.operation === method
-  );
-  if (data.status !== "succeeded" || records?.length !== 1) throw Error("Missing Squeeze receipt");
-  return records[0].attributes.value;
+    stderr: "inherit",
+  }).spawn();
+  const send = async () => {
+    const writer = child.stdin.getWriter();
+    try {
+      await writer.write(new TextEncoder().encode(JSON.stringify({ version: 1, ...request })));
+      await writer.close();
+    } catch {
+      // A source may answer without reading its input. Its exit status decides.
+    }
+  };
+  const receive = async () => {
+    const decoder = new TextDecoder();
+    let text = "", size = 0;
+    for await (const chunk of child.stdout) {
+      size += chunk.length;
+      if (size > outputLimit) throw Error("The ticket source printed more than 64 KB");
+      text += decoder.decode(chunk, { stream: true });
+    }
+    return text + decoder.decode();
+  };
+  let timer;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(Error("The ticket source took too long")), timeoutMs);
+  });
+  try {
+    const [text, status] = await Promise.race([
+      Promise.all([receive(), child.status, send()]),
+      expired,
+    ]);
+    if (!status.success) throw Error("The ticket source stopped this launch");
+    let ticket;
+    try {
+      ticket = JSON.parse(text);
+    } catch {
+      throw Error("The ticket source did not print JSON");
+    }
+    if (ticket?.key !== request.key) throw Error("The ticket source returned another ticket");
+  } finally {
+    clearTimeout(timer);
+    // Do not wait for anything here. A program the source started can hold its pipes open.
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // It has already exited.
+    }
+  }
 }
 async function absent(path: string) {
   try {
@@ -195,7 +248,12 @@ export function blockStoppedDelivery(
     );
   return update.changes === 1;
 }
-export function checkPrevious(
+// Swamp records an omitted context as an empty one. Key order carries no meaning.
+function sortedContext(value: unknown) {
+  return Object.entries(z.record(z.string(), z.string()).parse(value ?? {}))
+    .sort(([a], [b]) => a < b ? -1 : 1);
+}
+function checkPrevious(
   runId: string,
   inputs: Record<string, unknown>,
   prior: unknown,
@@ -203,6 +261,7 @@ export function checkPrevious(
   pending: unknown,
   restartHead?: string,
   unattended = false,
+  notice: (text: string) => void = () => {},
 ) {
   const old = previousRun.parse(prior);
   if (inputs.lane === "full-delivery" && !unattended) {
@@ -263,8 +322,7 @@ export function checkPrevious(
       "worktreeRoot",
       "sourceBase",
       "sourceRemote",
-      "hubProject",
-      "hubWorkflow",
+      "ticketContext",
       "lane",
       "driver",
       "project",
@@ -289,10 +347,22 @@ export function checkPrevious(
           "Adding one needs the owner's approval in a Guided restart",
       );
     }
+    let recorded = old.inputs[field], current = inputs[field];
+    if (field === "ticketContext") {
+      const [was, now] = [sortedContext(recorded), sortedContext(current)];
+      // With nothing recorded there is nothing to compare, so leave it to the owner. They
+      // approve every restart outside Full Delivery.
+      if (!was.length && now.length) {
+        if (inputs.lane === "full-delivery") {
+          throw Error("The earlier run recorded no ticket options. Use an explicit Guided restart");
+        }
+        notice("The earlier run recorded no ticket options. This restart uses the current ones.");
+        continue;
+      }
+      [recorded, current] = [was, now];
+    }
     // Swamp records an unset risk flag as false, which declares the same thing.
-    if (
-      JSON.stringify(old.inputs[field] || undefined) !== JSON.stringify(inputs[field] || undefined)
-    ) {
+    if (JSON.stringify(recorded || undefined) !== JSON.stringify(current || undefined)) {
       throw Error("Restart differs from previous " + field);
     }
   }
@@ -353,6 +423,7 @@ export async function restartInputs(
   options: Record<string, string>,
   read: Read = history,
   maxRestarts = 0,
+  notice?: (text: string) => void,
 ) {
   const flags = RestartOptions.parse(options);
   const restartFrom = flags["--restart-from"], restartHead = flags["--expected-head"];
@@ -390,6 +461,7 @@ export async function restartInputs(
     await read("waits"),
     restartHead,
     unattended,
+    notice,
   );
   return { restartFrom, restartHead, ownerDecisions, designNoteMarkdown };
 }
@@ -427,7 +499,7 @@ async function checkParent(binding: Binding, source: string) {
 }
 
 async function main() {
-  const [key, file, ...args] = Deno.args;
+  const [key, briefFile, ...args] = Deno.args;
   let target, mode, run = false, check = false;
   const options: Record<string, string> = {};
   while (args.length) {
@@ -438,11 +510,11 @@ async function main() {
     else if (arg === "--lane" && args.length) mode = args.shift();
     else if (arg && arg in RestartOptions.shape && !(arg in options) && args.length) {
       options[arg] = args.shift()!;
-    } else throw Error("Invalid or repeated Squeeze argument");
+    } else throw Error("Invalid or repeated argument");
   }
-  if (!key || !file || run && check) {
+  if (!key || !briefFile || run && check) {
     throw Error(
-      "Usage: deno task squeeze KEY BRIEF.json [--target NAME] [--lane MODE] [--check | --run]",
+      "Usage: deno task ticket KEY BRIEF.json [--target NAME] [--lane MODE] [--check | --run]",
     );
   }
   const root = await realPath(".");
@@ -451,7 +523,7 @@ async function main() {
     root,
     raw,
     key,
-    JSON.parse(await Deno.readTextFile(file)),
+    JSON.parse(await Deno.readTextFile(briefFile)),
     target,
     mode,
   );
@@ -477,22 +549,22 @@ async function main() {
     }
   }
   const maxRestarts = profile.delivery.lanes?.["full-delivery"]?.maxRestarts ?? 0;
-  const restart = Object.keys(options).length
-    ? await restartInputs(inputs, options, history, maxRestarts)
-    : undefined;
+  const source = ticketSource(profile, selected);
+  const validateRestart = (notice?: (text: string) => void) =>
+    restartInputs(inputs, options, history, maxRestarts, notice);
+  // The preview prints its inputs to stdout, so a notice goes to stderr.
+  const restart = Object.keys(options).length ? await validateRestart(console.error) : undefined;
   const launch = { ...inputs, ...restart };
   if (!run && !check) {
     console.log(JSON.stringify(launch, null, 2));
     return;
   }
   const base = inputs.worktreeRoot;
-  for (
-    const folder of [
-      resolve(root, profile.squeeze!.workRoot.split("/")[0]),
-      resolve(root, profile.squeeze!.workRoot),
-      base,
-    ]
-  ) {
+  const parts = profile.tickets?.workRoot.split("/");
+  const parents = parts
+    ? parts.map((_, i) => resolve(root, ...parts.slice(0, i + 1)))
+    : [resolve(base, "..")];
+  for (const folder of [...parents, base]) {
     try {
       if (await realPath(folder) !== folder) throw Error("Redirected work root");
     } catch (e) {
@@ -500,17 +572,22 @@ async function main() {
     }
   }
   if (!restart) await absent(resolve(base, inputs.workItem));
-  await absent(resolve(root, profile.squeeze!.workRoot, key));
   await Deno.stat(resolve(inputs.sourcePath, ".git"));
-  const hub = inputs.hubProject!;
-  if (inputs.lane !== "design-only") {
-    checkBinding(await lookup("squeeze-factory-" + hub, "ready"), key, inputs.hubWorkflow!);
+  if (source) {
+    await verifyTicket(root, source, {
+      key,
+      workItem: inputs.workItem,
+      target: selected.name,
+      lane: inputs.lane,
+      context: inputs.ticketContext ?? {},
+    });
   }
-  const issue = await lookup("squeeze-issues-" + hub, "getIssue", "--input", "issue=" + key);
-  if (issue.key !== key) throw Error("Unexpected Squeeze issue");
   if (!run) {
     if (plan) await checkParent(binding, inputs.sourcePath);
-    console.log("Squeeze binding and issue verified. No delivery started.");
+    console.log(
+      (source ? "Ticket source and launch checks passed." : "Launch checks passed.") +
+        " No delivery started.",
+    );
     return;
   }
   let reservationId = "";
@@ -519,7 +596,7 @@ async function main() {
     nodes[0]?.locks ?? [],
     async (id) => {
       reservationId = id;
-      if (restart) await restartInputs(inputs, options, history, maxRestarts);
+      if (restart) await validateRestart();
       else await absent(resolve(base, inputs.workItem));
       await Deno.mkdir(base, { recursive: true, mode: 0o700 });
       if (await realPath(base) !== base) throw Error("Redirected work root");

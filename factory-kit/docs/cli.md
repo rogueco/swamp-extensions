@@ -17,6 +17,11 @@ In a new empty private folder, initialise Swamp and pull the release. For an
 existing controller with the kit installed, start at the skills variable.
 Set `tool=claude` instead of `tool=codex` for Claude. Keep the same shell for this walkthrough. For future shells add the PATH export to `~/.zshrc` or `~/.bashrc` as appropriate.
 
+`swamp repo init` with `--tool codex` or `--tool claude` also reinstalls Swamp's own skills in
+your home folder, under `~/.agents/skills` or `~/.claude/skills`. It overwrites `swamp` and
+`swamp-getting-started`, and removes older `swamp-*` skills that they replace. If you edited
+any of those files, copy them first. Other skills are left alone.
+
 ```sh
 tool=codex
 case "$tool" in
@@ -187,7 +192,7 @@ run `factory deliver APP-12 --confirm-spend`. This can spend model credits. Full
 publish a verified branch and draft PR. Guided delivery waits for design
 approval and manual publication. Follow the [decision and publication
 steps](first-ticket.md#review-a-waiting-design).
-Squeeze targets retain their separate launcher and safeguards.
+Rollout tickets and targets with a ticket source use [the ticket launcher](ticket-sources.md).
 
 ## Upgrade or recover
 

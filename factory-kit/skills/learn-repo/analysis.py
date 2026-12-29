@@ -66,6 +66,27 @@ def resolve(root, name):
 def validate(plan):
     if plan.get("version") != 1 or not plan.get("scopes"):
         raise ValueError("Expected a reviewed version 1 analysis plan with scopes")
+    shared = plan.get("sharedApi")
+    policy = any("swift-policy" in scope["checks"] for scope in plan["scopes"])
+    if policy and shared is None:
+        # Without this key one rule would stop reporting and nobody would notice.
+        raise ValueError(
+            'swift-policy needs "sharedApi" beside "version". List each filePrefix '
+            "and access to report, or use an empty list to turn that rule off"
+        )
+    if shared is not None and (
+        not policy
+        or not isinstance(shared, list)
+        or not all(
+            isinstance(row, dict)
+            and set(row) == {"filePrefix", "access"}
+            and all(isinstance(v, str) and v.strip() for v in row.values())
+            for row in shared
+        )
+    ):
+        raise ValueError(
+            "Expected sharedApi to list filePrefix and access pairs for a swift-policy check"
+        )
     seen = set()
     for scope in plan["scopes"]:
         if set(scope) - {
@@ -124,7 +145,7 @@ def new_lines(root, base, head, path):
     ]
 
 
-def run_check(tool, scope, cwd, paths, tools):
+def run_check(tool, scope, cwd, paths, tools, shared=()):
     names = ["./" + p for p in paths]
     if tool == "gofmt":
         return [
@@ -255,7 +276,10 @@ def run_check(tool, scope, cwd, paths, tools):
                 code = line.split("//", 1)[0]
                 if test and re.search(r"\b(?:Task|Thread)\.sleep\b", code):
                     rows.append((p, n, "test-delay"))
-                if Path(p).name.startswith("AppStore") and "APIClient.shared" in code:
+                if any(
+                    Path(p).name.startswith(row["filePrefix"]) and row["access"] in code
+                    for row in shared
+                ):
                     rows.append((p, n, "shared-api"))
                 if re.search(r"@unchecked\s+Sendable|nonisolated\s*\(unsafe\)", code):
                     rows.append((p, n, "isolation-escape"))
@@ -345,7 +369,9 @@ def scan(root, plan, phase, base, head, tools):
                         raise ValueError("Input unavailable")
                 known = set(paths)
                 counts = Counter()
-                for name, line, rule in run_check(tool, scope, cwd, paths, tools):
+                for name, line, rule in run_check(
+                    tool, scope, cwd, paths, tools, plan.get("sharedApi") or ()
+                ):
                     path = Path(name)
                     if path.is_absolute():
                         path = path.relative_to(cwd)
@@ -409,6 +435,13 @@ def main():
     root = Path.cwd().resolve()
     profile = args.profile.resolve(strict=True)
     plan = json.loads(profile.read_text())
+    try:
+        validate(plan)
+    except ValueError as error:
+        # The gate receipt keeps the lines that start with a mode.
+        baseline = args.phase == "baseline"
+        print(f"block {profile.name}: {error}", file=sys.stderr if baseline else sys.stdout)
+        return 2 if baseline else 1
     controller = HERE.parents[1]
     if controller.name in {".agents", ".claude", ".kiro", ".cursor"}:
         controller = controller.parent

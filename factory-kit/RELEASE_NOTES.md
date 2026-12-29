@@ -1,10 +1,37 @@
+# 2026.12.29.3
+
+- Launch a ticket by its key with `deno task ticket EX-123 brief.json --run`. It needs
+  only the kit, and it is how tickets in a rollout start, including stacked ones.
+  Without `--run`, the command only prints the launch inputs.
+  `factory deliver` now refuses a ticket that is in the profile's rollout.
+- Add a ticket source, a script of yours that checks each ticket with your own tracker
+  before it starts. `tickets.workRoot` chooses the folder for worktrees.
+  See [ticket sources](docs/ticket-sources.md).
+- Add a lifecycle reporter, a script of yours that runs when any delivery starts and
+  finishes. `run_summary.py` gives it the outcome, jobs, usage and costs as JSON.
+  See [lifecycle reporter](docs/development.md#lifecycle-reporter).
+- Sync leaves the controller's `integrations/` folder alone. Its `--retire PATH`
+  option removes an unmodified file that the kit no longer ships. A full sync stops
+  until you retire those files, and lists them. See
+  [files the kit no longer ships](docs/development.md#files-the-kit-no-longer-ships).
+- The `ci` setting in `skills/verification-registry.json` accepts `go-race`, `cargo` or
+  `declared`. For any other project script, use `declared` and list the command in
+  `extraGates`.
+- A target no longer accepts `stackSkills` or `preferredDiagrams`. They had no effect.
+  Remove them before you sync, or deliveries will not start.
+- An analysis profile that uses `swift-policy` must now list its shared API objects in
+  `sharedApi`, or state an empty list to turn that rule off. You can add the key before
+  you upgrade. See [how checks run](skills/learn-repo/ANALYSIS.md#how-checks-run).
+- More wording about session versions, request order and optimistic changes counts as an
+  ordering risk, so some tickets may need a formal check that did not before.
+
 # 2026.12.29.2
 
 Several tickets can build in the same repository at once without declaring their files. A delivery merges the target branch when it has changed the same files, then checks and reviews the new commit. Conflicts go to the normal repair step. Reviews now stay valid when the target branch moves without touching the ticket's files. Migration numbers skip those used by other active tickets. Runs started by an older version keep the previous rule until they finish. See [Parallel deliveries](docs/development.md#parallel-deliveries).
 
 # 2026.12.29.1
 
-Opt-in Squeeze rollouts can resolve stacked ticket branches from permanent repository profiles. The launcher checks the parent PR and its remote head before reserving a delivery.
+Opt-in rollouts can resolve stacked ticket branches from permanent repository profiles. The launcher checks the parent PR and its remote head before reserving a delivery.
 
 Reviewers receive the whole change. The `agy` command drops input past about 192,000 bytes and still reports success, so a long ticket or several rounds of findings could cut the code out of an engineering or outcome review. The kit now splits the change to fit beside the ticket, gives engineering its own last findings instead of every round's, and passes over a reviewer that can't receive a part in full. The PR writer may also return a list for work left out.
 
@@ -134,10 +161,10 @@ once. The PR writer now saves drafts only under the controller's private
 
 ## 2026.12.24.4
 
-- Squeeze summaries distinguish reported cost, additional API estimates and
+- Run summaries distinguish reported cost, additional API estimates and
   coverage across review rounds, repairs and earlier synced ticket attempts.
 - Opt in to directly linked supervisor turn estimates per controller.
-  Existing Squeeze acknowledgements and rollout budget rules stay unchanged.
+  Rollout budget rules stay unchanged.
 
 ## 2026.12.24.3
 
@@ -177,9 +204,8 @@ once. The PR writer now saves drafts only under the controller's private
 
 ## 2026.12.23.6
 
-- Squeeze keeps completed attempts final and reports incremental usage after
-  resumed work. Receipts show the Hub state, including cancellations.
-- The Squeeze launcher supports a revised design on an existing clean ticket
+- Run reports include work done after a resume, and cancellations.
+- The ticket launcher supports a revised design on an existing clean ticket
   branch. A new approval binds the previous run and starting commit. Rollout
   reservations carry forward recorded spend. See [recovery](docs/development.md#restarting-after-a-revised-design).
 
@@ -197,7 +223,7 @@ once. The PR writer now saves drafts only under the controller's private
 
 ## 2026.12.23.3
 
-- Source controllers can opt into Squeeze routing, run reporting and atomic rollout reservations.
+- Source controllers can opt into ticket routing, run reporting and atomic rollout reservations.
 - Shared iOS helpers support a build followed by focused and full XCTest selections.
 - Typed web linting now processes large sets of files in bounded batches.
 - Rollout previews are read-only. A gate needs a waiting state and an owner note.

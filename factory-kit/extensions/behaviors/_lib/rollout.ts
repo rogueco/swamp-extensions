@@ -139,7 +139,7 @@ export function validateRolloutDag(manifest: RolloutManifest): DagValidationResu
       if (
         !/^[A-Z]+-[1-9]\d*$/.test(node.ticketRef) || refs.has(node.ticketRef) ||
         node.type !== "ticket"
-      ) errors.push("Expected a unique Squeeze ticket on " + node.id);
+      ) errors.push("Expected a unique ticket key on " + node.id);
       refs.add(node.ticketRef);
     }
     if (byId.has(node.id)) {

@@ -10,13 +10,14 @@ export const RolloutSettings = z.object({
 
 const routing = z.object({
   schemaVersion: z.literal(2),
+  tickets: z.object({ source: z.string().optional() }).passthrough().optional(),
   targets: z.array(
     z.object({
       name: z.string(),
       repoPath: z.string(),
       project: z.string().optional(),
       repositoryUrl: z.string().optional(),
-      squeeze: z.string().optional(),
+      ticketOptions: z.record(z.string(), z.string()).optional(),
       baseBranch: z.string().default("main"),
       sourceRemote: z.string().default("origin"),
     }).passthrough(),
@@ -38,7 +39,7 @@ export async function bindRollout(root: string, raw: unknown, workItem?: string)
   const settings = z.object({ rollout: RolloutSettings.optional() }).parse(raw).rollout;
   if (!settings?.resolveBranches) return { raw };
   if (!workItem || !/^[a-z]+-[1-9][0-9]*$/.test(workItem)) {
-    throw Error("Expected a Squeeze work item for rollout binding");
+    throw Error("Rollout branches need a ticket key such as EX-123 as the work item");
   }
   const path = resolve(root, settings.manifest);
   if (await realPath(path) !== path) throw Error("Redirected rollout manifest");
@@ -58,7 +59,8 @@ export async function bindRollout(root: string, raw: unknown, workItem?: string)
   );
   const t = matches[0];
   if (
-    matches.length !== 1 || !t.squeeze || t.project !== n.ticketRef!.split("-")[0] ||
+    matches.length !== 1 || (parsed.tickets?.source && !t.ticketOptions) ||
+    t.project !== n.ticketRef!.split("-")[0] ||
     parsed.targets.some((other) => other !== t && other.name === n.target)
   ) {
     throw Error("Expected a unique permanent rollout target in the same project");

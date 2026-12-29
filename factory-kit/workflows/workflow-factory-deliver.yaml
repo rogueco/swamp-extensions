@@ -16,6 +16,12 @@ inputs:
     issueKey:
       type: string
       default: ''
+    ticketContext:
+      type: object
+      default: {}
+      additionalProperties:
+        type: string
+      description: Controller settings for its ticket source and lifecycle reporter. The kit does not read them.
     project:
       type: string
       default: default

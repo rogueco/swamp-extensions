@@ -139,20 +139,22 @@ Deno.test("dispatchTelemetry stays local when no endpointUrl is set and posts wi
     const sent = await dispatchTelemetry({
       endpointUrl: "https://telemetry.example.com/ingest",
       apiKey: "vault-secret-token",
-      format: "hub-compat",
       exportScope: "full",
       run: rolled,
     });
     assertEquals(sent, { dispatched: true, mode: "sent", httpStatus: 200 });
     assertEquals(capturedUrl, "https://telemetry.example.com/ingest");
     assertEquals(capturedAuth, "Bearer vault-secret-token");
-    assertEquals(capturedBody.issueKey, "PROJ-42");
+    assertEquals(capturedBody, {
+      schemaVersion: 1,
+      kind: "sdlc.run.telemetry",
+      ...JSON.parse(JSON.stringify(rolled)),
+    });
   } finally {
     sinkDeps.fetch = origFetch;
   }
 
-  const generic = formatSinkPayload(rolled, "generic");
-  assertEquals(generic.kind, "sdlc.run.metrics");
+  assertEquals(formatSinkPayload(rolled).kind, "sdlc.run.metrics");
 });
 
 Deno.test("SQLite store persists runs, computes role ROI and min-score friction, and supports chronological replay", async () => {
@@ -358,10 +360,9 @@ Deno.test("export requires HTTPS, independent consent for identifiers and clean 
       assertEquals(schema.safeParse({ endpointUrl }).success, false);
       assertEquals((await dispatchTelemetry({ run, endpointUrl })).mode, "error");
     }
-    assertEquals(
-      (await dispatchTelemetry({ run, endpointUrl: url, format: "hub-compat" })).error,
-      "full-consent-required",
-    );
+    assertEquals(schema.parse({}).format, "generic");
+    assertEquals(schema.parse({}).exportScope, "metrics");
+    assertEquals(schema.safeParse({ endpointUrl: url, format: "other" }).success, false);
     assertEquals(calls.length, 0);
     const method = model.methods.finalize_run;
     await method.execute(method.arguments.parse(SAMPLE_RUN), {
@@ -379,9 +380,13 @@ Deno.test("export requires HTTPS, independent consent for identifiers and clean 
       status: run.status,
       totals: run.totals,
     });
-    for (const format of ["generic", "hub-compat"] as const) {
-      await dispatchTelemetry({ run, endpointUrl: url, exportScope: "full", format });
-      assertEquals(calls.at(-1)?.includes(run.interventions[0].promptSummary), true);
+    // Identifiers and owner text leave only with the explicit full scope.
+    for (const scope of [undefined, "metrics", "full"] as const) {
+      await dispatchTelemetry({ run, endpointUrl: url, exportScope: scope });
+      const body = calls.at(-1)!;
+      for (const text of [run.interventions[0].promptSummary, run.runId, run.path.workItem]) {
+        assertEquals(body.includes(text), scope === "full");
+      }
     }
     sinkDeps.fetch = () => Promise.reject(Error("private-marker"));
     assertEquals((await dispatchTelemetry({ run, endpointUrl: url })).error, "transport-error");

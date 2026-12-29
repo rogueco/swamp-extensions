@@ -19,7 +19,7 @@ questions from evidence in the repository.
 Include one plain line in the note, with one JSON entry per proposed decision.
 
 ```text
-Factory decisions: [{"category":"compatible-design","recommendation":"Reuse the refresh handler","reason":"It already checks the active account."}]
+Factory decisions: [{"category":"compatible-design","recommendation":"Reuse the date parser","reason":"It already handles time zones."}]
 ```
 
 Use `implementation`, `naming`, `tests`, `compatible-design` and `review-fix`
