@@ -402,6 +402,28 @@ Deno.test("Betterleaks records redacted outcomes and cannot be suppressed inline
   assertEquals(logs.map((v) => (v as { status: string }).status), ["clean", "finding", "finding"]);
 });
 
+Deno.test("a password variable passed under its own name does not hide a real value", async () => {
+  const { scanText } = await import("../extensions/behaviors/_lib/secret_scan.ts");
+  const call = (rest: string) => "let body = LoginRequest(email: email, " + rest + ")";
+  const field = "password: ";
+  const value = '"' + "kT9vQ2" + "xR7mWz4LpB8n" + '"';
+  const key = "npm_" + "abc7FghA9p8dzyX1WQ2eV9bk82wg7zvaAh04";
+  const safe = [call(field + "password, device: device"), call(field + "password")];
+  const unsafe = [
+    call(field + value + ", device: device"),
+    call(field + "password, " + field + value),
+    call(field + "password, key: " + key),
+    call(field + "storedSecretValue, device: device"),
+    field + "password",
+  ];
+  await Promise.all([
+    ...safe.map((text) => scanText(text, "fixture")),
+    ...unsafe.map((text) =>
+      assertRejects(() => scanText(text, "fixture"), Error, "credential in fixture", text)
+    ),
+  ]);
+});
+
 Deno.test("only an unambiguous final escalation clearance permits further work", async () => {
   const { requireNoEscalation: check } = await import(
     "../extensions/behaviors/_lib/delivery_modes.ts"

@@ -160,7 +160,7 @@ if case == "security":
 unavailable("429 quota exceeded")
 '''
 
-CASES = ("material","auto-sql","revision", "rejected", "received", "restart", "restart-moved", "coverage-retry", "coverage-incomplete", "format-retry", "design-only", "repair-choice","status-choice","required-choice","missing-choice","conflict-choice","guided-unsafe-code","delegated-unsafe-pr","unsafe-code","unsafe-pr","update","late-choice","bold-choice","list-choice","code-choice","full","sql","sql-stale", "full-restart", "full-restart-off", "delegated", "escalate", "blocked-review", "repair", "approved", "stale-design", "invalid-ticket", "missing-model", "ready",
+CASES = ("parent-moved","material","auto-sql","revision", "rejected", "received", "restart", "restart-moved", "coverage-retry", "coverage-incomplete", "format-retry", "design-only", "repair-choice","status-choice","required-choice","missing-choice","conflict-choice","guided-unsafe-code","delegated-unsafe-pr","unsafe-code","unsafe-pr","update","late-choice","bold-choice","list-choice","code-choice","full","sql","sql-stale", "full-restart", "full-restart-off", "delegated", "escalate", "blocked-review", "repair", "approved", "stale-design", "invalid-ticket", "missing-model", "ready",
          "standin-security", "standin-self", "standin-sensitive", "standin-cancel")
 
 
@@ -364,6 +364,10 @@ print(db.read_text() if db.exists() else "[]")
                       complexity="xs", lane="direct", driver="astra", enableGeminiReview=False,
                       kitSkillsDir=str(skills), worktreeRoot=str(root / "trees"),
                       verifyCommand="echo 'Tests: 2 passed, 2 total'")
+        if case=="parent-moved":
+            ticket["expectedParentCommit"]="f"*40
+        if case=="delegated":
+            ticket["expectedParentCommit"]=subprocess.check_output(["git","rev-parse","HEAD"],cwd=source,text=True).strip()
         gated=case in {"revision","received","restart","restart-moved","guided-unsafe-code","rejected","approved","stale-design","escalate"}
         if case in ("repair","repair-choice","blocked-review") or case.startswith("standin-"):
             ticket.update(complexity="small",enableGeminiReview=True,enableCodexSecurity=True)
@@ -433,6 +437,15 @@ print(db.read_text() if db.exists() else "[]")
             raise RuntimeError(result.stderr[-1500:])
         try: data = json.loads(result.stdout)
         except ValueError: raise RuntimeError(result.stdout[:2300])
+        if case in ("parent-moved","delegated"):
+            steps={s["name"]:s["status"] for j in data["jobs"] for s in j["steps"]}
+            assert steps["ensure-worktree"]=="skipped",steps
+            if case=="parent-moved":
+                assert data["status"]=="failed" and steps["ensure-stacked-worktree"]=="failed",steps
+                assert "baseCommit is" in result.stdout,result.stdout[-900:]
+                print(case, "passed",flush=True)
+                continue
+            assert steps["ensure-stacked-worktree"]=="succeeded",steps
         if case=="standin-sensitive":
             steps={s["name"]:s["status"] for j in data["jobs"] for s in j["steps"]}
             assert data["status"]=="failed" and steps["check-council-gate"]=="skipped",steps

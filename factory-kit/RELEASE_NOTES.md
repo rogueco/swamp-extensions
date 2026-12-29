@@ -1,3 +1,9 @@
+# 2026.12.29.1
+
+Opt-in Squeeze rollouts can resolve stacked ticket branches from permanent repository profiles. The launcher checks the parent PR and its remote head before reserving a delivery.
+
+The outbound scan accepts a password variable that a call passes under its own name. Quoted values, other names and configuration lines are still blocked.
+
 # 2026.12.28.2
 
 Rollouts now allow four active tickets by default. An explicit `budget.maxActiveLeads` still takes precedence. Existing locks, stack depth and spending limits are unchanged.

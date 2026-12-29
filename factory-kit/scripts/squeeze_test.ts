@@ -582,3 +582,89 @@ nodes:
     db.close();
   }
 });
+
+import { parentNumber, verifyParentHead } from "../extensions/behaviors/_lib/stacked.ts";
+import { publicationTarget } from "../extensions/behaviors/_lib/publication.ts";
+
+Deno.test("a reviewed stack inherits one target, checks parent evidence and publishes to the same base", async () => {
+  const root = await Deno.realPath(await Deno.makeTempDir());
+  const db = openDb(":memory:");
+  try {
+    const config = {
+      ...profile,
+      targets: [{ ...target, repositoryUrl: "https://github.com/example/api" }],
+      rollout: { manifest: "rollout.yaml", resolveBranches: true },
+    };
+    const yaml = `
+name: sample
+defaults: {lane: guided}
+targets: {service: {repoPath: ../api}}
+nodes:
+  - {id: first, target: service, ticketRef: EX-1}
+  - {id: child, target: service, ticketRef: EX-2, stackOn: first}
+`;
+    await Deno.writeTextFile(root + "/factory-kit.yaml", JSON.stringify(config));
+    await Deno.writeTextFile(root + "/rollout.yaml", yaml);
+    const { binding, inputs } = await prepare(root, config, "EX-2", brief);
+    const parent = binding.parent!;
+    assertEquals(inputs.sourceBase, "factory/ex-1");
+    assertEquals(inputs.gates?.map((g) => g.id), ["suite"]);
+    await assertRejects(() => prepare(root, config, "EX-2", brief, "other"));
+    const publication = { ...inputs, publicationGates: inputs.gates };
+    await assertRejects(() => publicationTarget(root, { ...publication, sourceBase: "main" }));
+    const manifest = binding.plan!;
+    syncManifestToDb(db, manifest, "rollout.yaml");
+    db.exec(
+      "UPDATE rollout_nodes SET status='pr-ready',branch='factory/ex-1',pr_url='https://github.com/example/api/pull/2' WHERE node_id='first'",
+    );
+    const reserve = (branch?: string) =>
+      claim(
+        db,
+        manifest,
+        "EX-2",
+        "service",
+        "guided",
+        "opus",
+        "medium",
+        false,
+        undefined,
+        undefined,
+        branch,
+      );
+    assertThrows(() => reserve());
+    assertThrows(() => reserve("main"));
+    const row = {
+      status: "pr-ready",
+      branch: parent.branch,
+      pr_url: "https://github.com/example/api/pull/2",
+    };
+    const num = parentNumber(parent, row);
+    assertThrows(() => parentNumber(parent, { ...row, status: "failed" }));
+    assertThrows(() =>
+      parentNumber(parent, { ...row, pr_url: "https://github.com/fork/api/pull/2" })
+    );
+    const repo = { full_name: "example/api" }, sha = "a".repeat(40);
+    const pr = {
+      number: 2,
+      state: "open",
+      merged: false,
+      head: { ref: parent.branch, repo, sha },
+      base: { repo },
+    };
+    const ref = sha + "\trefs/heads/" + parent.branch;
+    assertEquals(verifyParentHead(parent, num, pr, ref), sha);
+    assertThrows(() => verifyParentHead(parent, num, pr, ref.replace(sha, "b".repeat(40))));
+    assertThrows(() =>
+      verifyParentHead(parent, num, {
+        ...pr,
+        head: { ...pr.head, repo: { full_name: "fork/api" } },
+      }, ref)
+    );
+    reserve(parent.branch);
+    await Deno.writeTextFile(root + "/rollout.yaml", yaml.replace("../api", "../different"));
+    await assertRejects(() => prepare(root, config, "EX-2", brief));
+  } finally {
+    db.close();
+    await Deno.remove(root, { recursive: true });
+  }
+});

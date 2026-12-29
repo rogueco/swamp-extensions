@@ -437,6 +437,21 @@ Check the reference, result and incremental amounts before authorising a
 report. Omitting `HUB_DRY_RUN=1` sends it. Retain the local acknowledgement
 history. A reporting retry requires no rebuild, approval signal or resumption.
 
+#### Stacked deliveries
+
+Use `rollout: {manifest: rollout.yaml, resolveBranches: true}` with one Squeeze target per
+checkout. Set its GitHub repository URL, project, permanent base and gates in the controller.
+For a child ticket set `stackOn` to its parent node ID in the reviewed rollout. Both tickets
+must belong to that project and checkout. The child uses `factory/<lowercase parent ticket>`.
+For an existing approved plan, a target alias with that explicit base and a direct dependency
+also works. The alias keeps its worktree location and inherits the permanent target's checks.
+Do not duplicate the target in the profile or reinitialise the approved plan.
+
+A preview resolves routing offline. Checks and launches of stacked builds need authenticated
+`gh` and Git. The recorded parent PR, branch, state, GitHub repository and remote branch tip
+must agree at launch. If a parent branch has gone away, reconcile the plan before launching.
+The launcher never substitutes the default branch. Publication uses the same routing rules.
+
 #### Rollout coordination
 
 Rollout coordination is optional. Single tickets need no manifest or rollout
