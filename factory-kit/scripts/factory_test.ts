@@ -12,6 +12,9 @@ const ticket = {
   criteria: ["Domain: delivered"],
 };
 
+// Only a controller with a lifecycle reporter has these. They run in every mode and never block.
+const reportSteps = ["report-begin", "report-finish"];
+
 Deno.test("launcher binds local gates, blocks ticket command injection and unsupported controls", async () => {
   const example = parse(read("profile.example.yaml")) as Record<string, unknown>;
   const inputs = await deliveryInputs("/controller", example, "api", ticket);
@@ -130,6 +133,10 @@ Deno.test("published workflow links the approval, mechanical, security and PR ev
   };
   const steps = new Map(wf.jobs.flatMap((j) => j.steps.map((s) => [s.name, s] as const)));
   const step = (id: string) => steps.get(id)!;
+  for (const name of reportSteps) {
+    const report = steps.get(name);
+    if (report) assertEquals([report.guard, report.allowFailure], [undefined, true]);
+  }
   const waits = Array.from(steps.values()).filter((s) => s.task.type === "wait_for_signal");
   assertEquals(waits.length, 5);
   for (const wait of waits) assertStringIncludes(wait.guard, 'inputs.lane == "full-delivery"');
@@ -213,6 +220,7 @@ Deno.test("published workflow links the approval, mechanical, security and PR ev
         "correct-design-format",
         "save-design-note",
         "design-approval",
+        ...reportSteps,
       ].includes(s.name)
     ) {
       assertStringIncludes(s.guard, 'inputs.lane == "design-only"');
@@ -310,6 +318,7 @@ Deno.test("published workflow links the approval, mechanical, security and PR ev
         "correct-design-format",
         "save-design-note",
         "design-approval",
+        ...reportSteps,
       ].includes(s.name)
     ) {
       assertStringIncludes(s.guard, 'inputs.lane == "design-only"');
