@@ -167,11 +167,28 @@ a separate age and unknown timing is flagged explicitly. Elapsed time
 uses the recorded step start when available. An outstanding owner decision
 does not count as slow execution. Use `coordinate review` for a design decision.
 
-A ticket without a declared scope reserves its whole Git repository for
-writing. This includes older deliveries. Design Only can run alongside a
-writer on a different ticket. For parallel changes in the same repo, declare
-the files or directory trees needed by each ticket. For example, add this to
-the ticket JSON or YAML.
+Several tickets can build in the same repository at once. Each has its own
+worktree and branch, so they cannot overwrite each other. Only the same ticket,
+a shared lock or a clashing migration number stops a launch.
+
+Before the first review and again before the final checks, a delivery reads the
+target branch. If that branch has changed any file the ticket also changed, the
+delivery merges it into the ticket branch. A conflict fails the `base-current`
+check and goes to the normal repair step. The merge makes a new commit, so its
+checks and reviews run on that commit. An approval recorded for the earlier
+commit must be given again. If nothing overlaps, the branch and its reviews
+stay as they are. A stacked ticket keeps its pinned parent and skips this step.
+
+`coordinate status` lists the files that active tickets both change. An overlap
+is a warning. Two open pull requests can still conflict after both are ready.
+Merge one, then restart the other so it picks up the change.
+
+Runs started by an older kit version cannot do this. Until they finish, another
+ticket in the same repository needs separate files declared on both tickets.
+
+A file list is optional. Add one to keep a ticket inside those paths and to see
+an overlap at launch. Use a lock for work that must never run together. For
+example, add this to the ticket JSON or YAML.
 
 ```yaml
 coordination:
@@ -185,7 +202,8 @@ before starting a workflow. Rollout decisions also consider dependencies,
 pause, spend and capacity. Among eligible tickets the one that unblocks more
 distinct tickets goes first. A gate still requires its own decision.
 
-Omit the number for automatic allocation. For a database ticket the launcher
+Omit the number for automatic allocation. It skips numbers already used on the
+target branch or by another active ticket. For a database ticket the launcher
 recognises a single existing migration directory named migration or migrations
 with numeric filenames. Declare the directory for a new or ambiguous layout.
 The allocator retains issued numbers across retries and rejects collisions.

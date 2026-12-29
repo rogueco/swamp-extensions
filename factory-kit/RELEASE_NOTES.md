@@ -1,3 +1,7 @@
+# 2026.12.29.2
+
+Several tickets can build in the same repository at once without declaring their files. A delivery merges the target branch when it has changed the same files, then checks and reviews the new commit. Conflicts go to the normal repair step. Reviews now stay valid when the target branch moves without touching the ticket's files. Migration numbers skip those used by other active tickets. Runs started by an older version keep the previous rule until they finish. See [Parallel deliveries](docs/development.md#parallel-deliveries).
+
 # 2026.12.29.1
 
 Opt-in Squeeze rollouts can resolve stacked ticket branches from permanent repository profiles. The launcher checks the parent PR and its remote head before reserving a delivery.

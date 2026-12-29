@@ -33,6 +33,9 @@ export const Lease = z.object({
   }).optional(),
   resuming: z.boolean().optional(),
   scope: Scope,
+  // The branch this delivery merges again if another ticket changes the same files.
+  // Older runtimes cannot, so they have no base here.
+  base: z.string().optional(),
   readOnly: z.boolean(),
 });
 export type Lease = z.infer<typeof Lease>;
@@ -49,7 +52,7 @@ export const Registry = z.object({
 });
 export type Registry = z.infer<typeof Registry>;
 
-function fold(p: string) {
+export function fold(p: string) {
   return p.normalize("NFC").toLowerCase();
 }
 export function covers(a: string, b: string) {
@@ -61,8 +64,11 @@ export function conflict(a: Lease, b: Lease) {
   const lock = a.scope.locks.find((l) => b.scope.locks.includes(l));
   if (lock) return "lock " + lock;
   if (a.repo !== b.repo) return;
+  // Every ticket has its own worktree, so shared files cost a merge and never lose work.
+  // An older runtime loses its reviews when the base moves. Keep the stricter rule for it.
+  if (a.base && b.base) return;
   if (!a.scope.paths.length || !b.scope.paths.length) {
-    return "undeclared file scope in the same repository";
+    return "older delivery without a file scope in the same repository";
   }
   const overlap = a.scope.paths.find((p) =>
     b.scope.paths.some((q) => covers(p, q) || covers(q, p))

@@ -887,6 +887,22 @@ jobs:
         condition:
           type: succeeded
     steps:
+      - name: refresh-base
+        description: Merge the target branch if it has changed this ticket's files.
+        guard: '${{ inputs.lane == "design-only" || inputs.expectedParentCommit != "" }}'
+        task: &refresh-base-task
+          type: behavior
+          behaviorType: '@rogueco/factory-kit/delivery'
+          behaviorName: '${{ inputs.kitBehaviorName + "-" + inputs.workItem }}'
+          methodName: refresh_base
+          inputs:
+            workItem: '${{ inputs.workItem }}'
+            workingDir: '${{ inputs.worktreeRoot + "/" + inputs.workItem }}'
+            sourceBase: '${{ inputs.sourceBase }}'
+            sourceRemote: '${{ inputs.sourceRemote }}'
+        dependsOn: []
+        allowFailure: false
+
       - name: pre-review-gates
         guard: '${{ inputs.lane == "design-only" }}'
         task:
@@ -899,6 +915,7 @@ jobs:
             workItem: '${{ inputs.workItem }}'
             workingDir: '${{ inputs.worktreeRoot + "/" + inputs.workItem }}'
             diffBase: '${{ data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.diffBaseRef }}'
+            requireCurrentBase: '${{ inputs.expectedParentCommit == "" }}'
             securityEnabled: '${{ inputs.enableCodexSecurity }}'
             engineeringEnabled: '${{ inputs.enableGeminiReview }}'
             availableProviders: '${{ inputs.availableProviders }}'
@@ -913,7 +930,13 @@ jobs:
             formalPlan: '${{ data.latest(inputs.kitBehaviorName, "design-note-" + inputs.workItem).attributes.formalPlan }}'
             formalBudgetId: '${{ data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.formalBudgetId }}'
             phase: pre-review
-        dependsOn: []
+        dependsOn:
+          - step: refresh-base
+            condition:
+              type: or
+              conditions:
+                - type: succeeded
+                - type: skipped
         allowFailure: false
 
       - name: repair-mechanical
@@ -945,7 +968,8 @@ jobs:
               Follow ${{ inputs.kitSkillsDir }}/converge-loop/SKILL.md for recovery.
               Correct the reported mechanical failures in this ticket's diff. Run the
               failed commands to locate the problems. Never weaken checks, change scope,
-              print secrets, reformat unrelated files, push or merge. Recheck the fixes
+              print secrets, reformat unrelated files or push. Merge only the comparison
+              base, and only if base-current failed. Recheck the fixes
               and commit one coherent repair. Report any unresolved failure with evidence.
               The comparison base is ${{ data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.diffBaseRef }}.
               Gate results and failed commands follow.
@@ -987,6 +1011,7 @@ jobs:
             workItem: '${{ inputs.workItem }}'
             workingDir: '${{ inputs.worktreeRoot + "/" + inputs.workItem }}'
             diffBase: '${{ data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.diffBaseRef }}'
+            requireCurrentBase: '${{ inputs.expectedParentCommit == "" }}'
             securityEnabled: '${{ inputs.enableCodexSecurity }}'
             engineeringEnabled: '${{ inputs.enableGeminiReview }}'
             availableProviders: '${{ inputs.availableProviders }}'
@@ -1498,6 +1523,13 @@ jobs:
             - type: succeeded
             - type: skipped
     steps:
+      - name: refresh-base-final
+        description: Merge the target branch if it has changed this ticket's files.
+        guard: '${{ inputs.lane == "design-only" || inputs.expectedParentCommit != "" }}'
+        task: *refresh-base-task
+        dependsOn: []
+        allowFailure: false
+
       - name: verify-machine-gates
         guard: '${{ inputs.lane == "design-only" }}'
         description: Check the final clean commit and record each result before rendering the PR.
@@ -1511,6 +1543,7 @@ jobs:
             workItem: '${{ inputs.workItem }}'
             workingDir: '${{ inputs.worktreeRoot + "/" + inputs.workItem }}'
             diffBase: '${{ data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.diffBaseRef }}'
+            requireCurrentBase: '${{ inputs.expectedParentCommit == "" }}'
             securityEnabled: '${{ inputs.enableCodexSecurity }}'
             engineeringEnabled: '${{ inputs.enableGeminiReview }}'
             availableProviders: '${{ inputs.availableProviders }}'
@@ -1530,7 +1563,13 @@ jobs:
             formalBudgetId: '${{ data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.formalBudgetId }}'
             preReviewHead: '${{ data.latest(inputs.kitBehaviorName + "-" + inputs.workItem, "pre-gates-" + inputs.workItem).attributes.commitSha }}'
             phase: final
-        dependsOn: []
+        dependsOn:
+          - step: refresh-base-final
+            condition:
+              type: or
+              conditions:
+                - type: succeeded
+                - type: skipped
         allowFailure: false
 
       - name: repair-final
@@ -1568,6 +1607,8 @@ jobs:
               commit one coherent repair on this branch. If a dependency is unavailable,
               complete independent work and report the remaining gap with evidence.
               Preserve all gates, permission boundaries and the existing allowance.
+              If base-current failed, first merge ${{ data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.diffBaseRef }}
+              into this branch and keep both changes. Do not fetch or push.
               The factory reruns the required gates and reviews the new commit.
               For any TLC invocation, including scripts and helpers, use
               ${{ data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.formalBudgetCommand }}
@@ -1619,6 +1660,7 @@ jobs:
             workItem: '${{ inputs.workItem }}'
             workingDir: '${{ inputs.worktreeRoot + "/" + inputs.workItem }}'
             diffBase: '${{ data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.diffBaseRef }}'
+            requireCurrentBase: '${{ inputs.expectedParentCommit == "" }}'
             securityEnabled: '${{ inputs.enableCodexSecurity }}'
             engineeringEnabled: '${{ inputs.enableGeminiReview }}'
             availableProviders: '${{ inputs.availableProviders }}'

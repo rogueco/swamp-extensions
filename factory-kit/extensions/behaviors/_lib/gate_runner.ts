@@ -52,11 +52,13 @@ export const FormalBudget = z.object({
 });
 
 import { checkScope } from "./reservations.ts";
+import { sharedChanges } from "./base_refresh.ts";
 export const RunGatesInput = z.object({
   reservationId: z.union([z.uuid(), z.literal("")]).optional(),
   workItem: z.string().min(1),
   workingDir: z.string().min(1),
   diffBase: z.string().min(1).default("HEAD^"),
+  requireCurrentBase: z.boolean().default(false),
   preReviewHead: z.string().regex(/^[a-f0-9]{40}$/).optional(),
   previousHead: z.string().regex(/^[a-f0-9]{40}$/).optional(),
   fullDelivery: z.boolean().default(false),
@@ -459,7 +461,7 @@ export async function runGates(
   ) {
     throw Error("Protected changes require Codex security and Gemini engineering reviews");
   }
-  const ids = new Set(["diff-hygiene", "required-tla", "missing-tests"]);
+  const ids = new Set(["diff-hygiene", "base-current", "required-tla", "missing-tests"]);
   for (const gate of gates) {
     if (ids.has(gate.id)) throw new Error(`Duplicate or reserved gate id: ${gate.id}`);
     ids.add(gate.id);
@@ -488,6 +490,21 @@ export async function runGates(
       ", ",
     ).slice(0, 400),
   }];
+  const moved = input.requireCurrentBase ? await sharedChanges(cwd, input.diffBase, commitSha) : [];
+  if (moved.length) {
+    receipts.push({
+      id: "base-current",
+      kind: "hygiene",
+      command: "base_check",
+      required: true,
+      exitCode: 1,
+      durationMs: 0,
+      testCount: null,
+      summary: `Merge ${input.diffBase} into this branch and keep both changes. It also changed ${
+        moved.slice(0, 8).join(", ")
+      }${moved.length > 8 ? ` and ${moved.length - 8} more` : ""}`.slice(0, 400),
+    });
+  }
 
   // Standalone retries in this Git worktree must not silently reset the clock.
   const budgetId = input.formalBudgetId ?? await standaloneBudgetId(input.workItem);
