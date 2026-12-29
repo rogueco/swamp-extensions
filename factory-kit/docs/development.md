@@ -506,6 +506,43 @@ the node to queued if a fresh attempt is safe. An owner may use
 Mark also accepts `--pr-url` and a nonnegative `--cost`. Reserve estimates and
 reported spend control the local batch. They do not enforce provider billing.
 
+### Retire a rollout
+
+Pause a plan for a temporary hold. Archive a superseded plan to take it off the
+current board. Run these commands from its controller. Use the same `--db`
+path as the launcher if you use a separate database.
+
+```sh
+deno task orchestrate list
+deno task orchestrate archive --rollout release --dry-run
+deno task orchestrate archive --rollout release --note "Superseded by release-two"
+deno task orchestrate list --archived
+deno task orchestrate status --rollout release
+```
+
+The archive command verifies any running or design-waiting entry against the
+exact Swamp delivery and reservation. A live, waiting or unidentified attempt
+blocks retirement. Inspect the named node and use normal delivery recovery.
+A pending rollout gate stays in history. Archiving never grants approval,
+cancels a workflow, removes a worktree or closes a pull request.
+
+The plan keeps its name, tickets, costs and recorded approvals. Initialisation,
+dispatch, changes and gate decisions are disabled. Use a distinct name for a
+replacement plan and point the controller profile at its manifest. Archiving
+does not edit the profile. The matching SDLC Telemetry release adds a read-only
+**Archived plans** filter and excludes retired plans from current counts.
+
+```sh
+deno task orchestrate restore --rollout release
+deno task orchestrate status --rollout release
+# After reviewing the saved state and confirming the correct manifest
+deno task orchestrate resume --rollout release
+```
+
+Restoring leaves the plan paused. Review historical ticket states before
+resuming. Restore does not replay a ticket or carry approvals to another plan.
+Keep sensitive information out of the optional archive note.
+
 ## Kit lifecycle model
 
 [DeliveryLifecycle.tla](../formal/delivery-lifecycle/DeliveryLifecycle.tla) checks
