@@ -66,7 +66,7 @@ jobs:
     outputs:
       extensions: ${{ steps.plan.outputs.extensions }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ env.RELEASE_SHA }}
@@ -108,7 +108,7 @@ jobs:
       sdlc-telemetry: ${{ steps.release.outputs.sdlc-telemetry }}
       vpn-tunnel: ${{ steps.release.outputs.vpn-tunnel }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ env.RELEASE_SHA }}
@@ -210,7 +210,7 @@ jobs:
       EXT: ${{ matrix.extension }}
       SHA256: ${{ needs.build.outputs[matrix.extension] }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ env.RELEASE_SHA }}
