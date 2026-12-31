@@ -17,5 +17,6 @@ specific missing evidence and check for changes outside the agreed scope.
 
 Request revision if the goal is unmet, any criterion is unmet or unclear, or
 the change crosses the agreed boundary. In a workflow review, end with one
-unquoted line, `Verdict: approve` or `Verdict: revise`. Standalone callers
+unquoted line, `Verdict: approve` or `Verdict: revise`. If you could not do the
+review, say why and end with `Verdict: not reviewed`. Standalone callers
 can record the structured judgements through `verify_outcome`.

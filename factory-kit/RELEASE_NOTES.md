@@ -1,3 +1,7 @@
+# 2026.12.31.2
+
+A reviewer that declines a review no longer blocks the ticket as if it had asked for a change. It ends its reply with `Verdict: not reviewed`, and the next reviewer in the usual order reviews the whole change. The PR lists it as unavailable, with the reason "declined the review". If nobody can do the review, the ticket still fails. A stand-in for the design or security review now gets that review's own last findings instead of every round's, so a long ticket still fits. See [When a reviewer is unavailable](docs/verification.md#when-a-reviewer-is-unavailable).
+
 # 2026.12.29.3
 
 - Launch a ticket by its key with `deno task ticket EX-123 brief.json --run`. It needs

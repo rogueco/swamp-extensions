@@ -384,6 +384,29 @@ export interface ParsedReviewVerdict {
   score: number | null;
 }
 
+/** The reply without fenced text, Markdown emphasis or heading marks. */
+function plainLines(text: string) {
+  let fenced = false;
+  return text.trim().split(/\r?\n/).map((line) => {
+    if (/^\s*(```|~~~)/.test(line)) {
+      fenced = !fenced;
+      return "";
+    }
+    return fenced ? "" : line.replaceAll("**", "").replace(/^#+\s*/, "").trim();
+  });
+}
+
+/** The verdict line, when there is exactly one and nothing follows it. */
+function finalVerdictLine(lines: string[]) {
+  const decisions = lines.filter((line) => /^verdict\s*[:\-–—]/i.test(line));
+  return decisions.length === 1 && decisions[0] === lines.at(-1) ? decisions[0] : undefined;
+}
+
+/** True when the reviewer says that it did not do the review. That is never a verdict on the code. */
+export function reviewDeclined(text: string): boolean {
+  return /^verdict\s*[:\-–—]\s*not reviewed\.?$/i.test(finalVerdictLine(plainLines(text)) ?? "");
+}
+
 /** Accept one result object or a single final, unquoted verdict line. */
 export function extractReviewVerdict(text: string): ParsedReviewVerdict {
   const trimmed = text.trim();
@@ -404,21 +427,10 @@ export function extractReviewVerdict(text: string): ParsedReviewVerdict {
     if (typeof value?.verdict === "string") verdict = value.verdict.trim().toLowerCase();
     if (typeof value?.score === "number") score = value.score;
   } else {
-    let fenced = false;
-    const lines = trimmed.split(/\r?\n/).map((line) => {
-      if (/^\s*(```|~~~)/.test(line)) {
-        fenced = !fenced;
-        return "";
-      }
-      return fenced ? "" : line.replaceAll("**", "").replace(/^#+\s*/, "").trim();
-    });
+    const lines = plainLines(trimmed);
     const pattern =
       /^verdict\s*[:\-–—]\s*(approve|approved|revise|changes requested|pass|fail)\b(?:\s*[\[(]?\s*(?:score\s*[:\-–—]?\s*)?\d+(?:\.\d+)?\s*\/\s*10[\])]?)?\.?$/i;
-    const decisions = lines.filter((line) => /^verdict\s*[:\-–—]/i.test(line));
-    const last = lines.at(-1);
-    if (decisions.length === 1 && decisions[0] === last) {
-      verdict = last?.match(pattern)?.[1].toLowerCase();
-    }
+    verdict = finalVerdictLine(lines)?.match(pattern)?.[1].toLowerCase();
     const found = lines.join("\n").match(/\bscore\s*[:\-–—]?\s*(\d+(?:\.\d+)?)/i);
     if (found) score = Number(found[1]);
   }
@@ -481,7 +493,8 @@ export function aggregateChunkVerdicts(rawChunkTexts: string[]): AggregatedChunk
 const NO_TOOLS_HEADER = [
   "Review the supplied evidence in one response without tools.",
   "Give findings by severity and a score out of 10. End with one unquoted line,",
-  "Verdict: approve or Verdict: revise.",
+  "Verdict: approve or Verdict: revise. If you could not do the review, say why and end with",
+  "Verdict: not reviewed.",
 ].join("\n");
 
 export function isCapacityError(text: string): boolean {
@@ -849,6 +862,7 @@ async function reviewDiff(
           usageParts.push(reply);
           answeredBy = reply.model;
           replies[i] = reply.text;
+          if (reviewDeclined(reply.text)) throw new ReviewerUnavailable("declined the review");
           return readableVerdict(reply.text);
         };
         const verdict = await send(prompt) ??

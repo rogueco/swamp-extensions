@@ -1159,6 +1159,7 @@ jobs:
               ${{ inputs.ownerDecisions }}
 
               End with one final line, Verdict: approve or Verdict: revise.
+              If you could not do this review, say why and end with Verdict: not reviewed.
         dependsOn:
           - step: pin-review
             condition:
@@ -1201,6 +1202,7 @@ jobs:
               ${{ inputs.ownerDecisions }}
 
               End with one final line, Verdict: approve or Verdict: revise.
+              If you could not do this review, say why and end with Verdict: not reviewed.
         dependsOn:
           - step: pin-review
             condition:
@@ -1241,6 +1243,7 @@ jobs:
               Owner decisions: ${{ inputs.ownerDecisions }}
 
               End with one final line, Verdict: approve or Verdict: revise.
+              If you could not do this review, say why and end with Verdict: not reviewed.
         dependsOn:
           - step: pin-review
             condition:
@@ -1271,6 +1274,7 @@ jobs:
               Verify every EARS criterion and Not doing boundary honestly and report
               any Critical/High security, replay, or correctness issues.
               End with a single Verdict: approve or Verdict: revise line.
+              If you could not do this review, say why and end with Verdict: not reviewed.
             prompt: >-
               Review only the detached snapshot at ${{ steps["pin-review"].outputs.commitSha }}.
               ${{ steps["pin-review"].outputs.reviewContext }}
@@ -1782,6 +1786,7 @@ jobs:
               ${{ inputs.ownerDecisions }}
 
               End with one final line, Verdict: approve or Verdict: revise.
+              If you could not do this review, say why and end with Verdict: not reviewed.
         dependsOn:
           - step: pin-final-review
             condition:
@@ -1827,6 +1832,7 @@ jobs:
               ${{ inputs.ownerDecisions }}
 
               End with one final line, Verdict: approve or Verdict: revise.
+              If you could not do this review, say why and end with Verdict: not reviewed.
         dependsOn:
           - step: pin-final-review
             condition:
@@ -1870,6 +1876,7 @@ jobs:
               Owner decisions: ${{ inputs.ownerDecisions }}
 
               End with one final line, Verdict: approve or Verdict: revise.
+              If you could not do this review, say why and end with Verdict: not reviewed.
         dependsOn:
           - step: pin-final-review
             condition:
@@ -1900,6 +1907,7 @@ jobs:
               Verify every EARS criterion and Not doing boundary honestly and report
               any Critical/High security, replay, or correctness issues.
               End with a single Verdict: approve or Verdict: revise line.
+              If you could not do this review, say why and end with Verdict: not reviewed.
             prompt: >-
               Review only the detached snapshot at ${{ steps["pin-final-review"].outputs.commitSha }}.
               ${{ steps["pin-final-review"].outputs.reviewContext }}
@@ -1994,7 +2002,7 @@ jobs:
             kitSkillsDir: '${{ inputs.kitSkillsDir }}'
             ticket: '${{ inputs.ticketBrief + data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.criteriaSupplement }}'
             ownerDecisions: '${{ inputs.ownerDecisions }}'
-            previousFindings: '${{ data.latest(inputs.kitBehaviorName, "council-gate-" + inputs.workItem).attributes.combinedFindings }}'
+            previousFindings: '${{ data.latest(inputs.kitBehaviorName, "council-gate-" + inputs.workItem).attributes.dddFindings }}'
         dependsOn:
           - step: final-check-review-format
             condition:
@@ -2031,7 +2039,7 @@ jobs:
             kitSkillsDir: '${{ inputs.kitSkillsDir }}'
             ticket: '${{ inputs.ticketBrief + data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.criteriaSupplement }}'
             ownerDecisions: '${{ inputs.ownerDecisions }}'
-            previousFindings: '${{ data.latest(inputs.kitBehaviorName, "council-gate-" + inputs.workItem).attributes.combinedFindings }}'
+            previousFindings: '${{ data.latest(inputs.kitBehaviorName, "council-gate-" + inputs.workItem).attributes.securityFindings }}'
         dependsOn:
           - step: final-check-review-format
             condition:

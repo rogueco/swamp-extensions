@@ -772,6 +772,7 @@ import {
   readableVerdict,
   readFilteredGitDiffChunks,
   reviewCliDeps,
+  reviewDeclined,
 } from "./_lib/gemini_client.ts";
 
 const evidenceContext = {
@@ -819,6 +820,7 @@ Deno.test("a reviewer's reply counts only with one complete, unquoted final verd
       ["Verdict: approve\nunfinished", undefined],
       ["```\nVerdict: approve\n```", undefined],
       ["Verdict: approve with nits", undefined],
+      ["Verdict: not reviewed", undefined],
       ["", undefined],
     ] as const
   ) assertEquals(readableVerdict(text), verdict, text);
@@ -1626,6 +1628,29 @@ Deno.test("only unreadable successful reviews retry", async () => {
     await flags({ ...valid, dddText: malformed, securitySucceeded: false, securityText: "" }),
     { retryDdd: true, retrySecurity: false },
   );
+  // The next step asks again, then moves on.
+  assertEquals(await flags({ ...valid, securityText: "I can't.\nVerdict: not reviewed" }), {
+    retryDdd: false,
+    retrySecurity: false,
+  });
+});
+
+Deno.test("only one unquoted final line can say that a review was not done", () => {
+  for (
+    const [text, declined] of [
+      ["I can't do this.\nVerdict: not reviewed", true],
+      ["**Verdict: Not reviewed.**", true],
+      ["I can't do this.\nVerdict: revise", false],
+      ["Verdict: revise\nVerdict: not reviewed", false],
+      ["Verdict: not reviewed\nVerdict: approve", false],
+      ["Verdict: not reviewed\nOne more finding", false],
+      ["> Verdict: not reviewed", false],
+      ["```\nVerdict: not reviewed\n```", false],
+      ["I have not reviewed it", false],
+      ["Verdict: not reviewed in full, approve", false],
+      ["", false],
+    ] as const
+  ) assertEquals(reviewDeclined(text), declined, text);
 });
 
 Deno.test("detached council, mandatory seat receipts and verified-SHA push survive a moving branch", () =>

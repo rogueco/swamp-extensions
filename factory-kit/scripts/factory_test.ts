@@ -288,6 +288,11 @@ Deno.test("published workflow links the approval, mechanical, security and PR ev
       assertStringIncludes(verdict.task.inputs.snapshot, pin);
       assertStringIncludes(verdict.task.inputs.firstReply, original + '"].outputs');
       assertStringIncludes(verdict.task.inputs.retryReply, original + '-retry"].outputs');
+      assertStringIncludes(step(original).task.inputs.prompt, "Verdict: not reviewed");
+      if (prefix) {
+        const earlier = verdict.task.inputs.previousFindings;
+        assertStringIncludes(earlier, `attributes.${role}Findings`);
+      }
       assertStringIncludes(
         step(prefix + "check-council-gate").task.inputs[role],
         original + '-verdict"].outputs',
