@@ -182,6 +182,13 @@ Deno.test("every way a reviewer can be unavailable brings in the next one with a
       ],
       [gemini, ok("private text, not JSON"), "no usable reply"],
       [gemini, says.agy(""), "no usable reply"],
+      [gemini, says.agy("Out of my remit.\nVerdict: not reviewed"), "declined the review"],
+      [
+        astra,
+        says.codex("I looked at nothing.\n**Verdict: Not reviewed.**"),
+        "declined the review",
+      ],
+      [opus, says.claude("Verdict: not reviewed"), "declined the review"],
       [astra, fail(1, "Error: Not logged in. Run `codex login` private"), "signed out"],
       [astra, fail(1, "You've hit your usage limit private"), "out of usage"],
       // Codex also prints the code it has read. Only its own errors give the reason.
@@ -247,6 +254,8 @@ Deno.test("every way a reviewer can be unavailable brings in the next one with a
         assertEquals(result.unavailable, [{ ...first, reason }] as typeof result.unavailable);
         assertEquals([result.aggregatedVerdict, result.noReviewer], ["approve", false]);
         assertEquals(JSON.stringify(result).includes("private"), false, reason);
+        // What a reviewer said before declining stays in the findings, quoted.
+        assertEquals(/^Verdict: not reviewed/im.test(result.text), false);
       });
     }
   }));
@@ -580,6 +589,76 @@ Deno.test("a missing design or security review goes to the next available review
     assertEquals(saved["gemini-case-council-security"].model, gemini.model);
   }));
 
+Deno.test("a reviewer that declines is asked once more, then the next one reviews the change", () =>
+  pinned(async (snapshot) => {
+    const declined = "I can't do this review.\nA log line looks odd.\nVerdict: not reviewed";
+    const firstReply = { exitCode: 0, output: declined };
+    const { ctx, saved } = recorder();
+    await withTools({
+      codex: () => says.codex(declined),
+      agy: () => says.agy("Checked.\nVerdict: approve"),
+    }, async (calls) => {
+      await requireReview.execute(seatInput(snapshot, { firstReply }), ctx);
+      assertEquals(calls.map((c) => c.binary), ["codex", "agy"]);
+    });
+    const seat = saved["seat-case-security"] as unknown as SeatReview;
+    assertEquals([seat.provider, seat.needsRepair, seat.reviewIncomplete], [
+      "google",
+      false,
+      false,
+    ]);
+    assertEquals(seat.unavailable, [{ ...astra, reason: "declined the review" }]);
+    assertStringIncludes(seat.text, "> A log line looks odd.");
+
+    // The usual reviewer can still change its mind, and its change request then stands.
+    const second = recorder();
+    await withTools({ codex: () => says.codex("Tokens leak.\nVerdict: revise") }, async (calls) => {
+      await requireReview.execute(seatInput(snapshot, { firstReply }), second.ctx);
+      assertEquals(calls.map((c) => c.binary), ["codex"]);
+    });
+    const kept = second.saved["seat-case-security"] as unknown as SeatReview;
+    assertEquals([kept.provider, kept.needsRepair, kept.unavailable], ["openai", true, []]);
+
+    // Nobody left means no review, never an approval.
+    const none = recorder();
+    await withTools(
+      { codex: () => says.codex(declined), agy: () => says.agy(declined) },
+      async () => {
+        const error = await assertRejects(
+          () => requireReview.execute(seatInput(snapshot, { firstReply }), none.ctx),
+          Error,
+          "Nobody could do the security review",
+        );
+        assertStringIncludes(error.message, astra.model + " (declined the review)");
+      },
+    );
+    assertEquals(Object.keys(none.saved), ["gemini-case-council-security"]);
+    assertEquals(none.saved["gemini-case-council-security"].verdict, "revise");
+  }));
+
+Deno.test("a reviewer that asked for a change and then declined still blocks the change", async () => {
+  const long = "x".repeat(60_000) + "\n";
+  await ticket(async (workingDir) => {
+    await withTools({
+      agy: (_call, turn) =>
+        says.agy(turn ? "Verdict: not reviewed" : "Fix the order.\nVerdict: revise"),
+      codex: () => says.codex("Verdict: approve"),
+    }, async () => {
+      const result = await callAgyCli({
+        workingDir,
+        diffBase: "main",
+        prompt: "Review",
+        reviewers: [gemini, astra],
+        maxDiffBytes: 70_000,
+      });
+      assertEquals(result.chunkCount > 1, true);
+      assertEquals([result.provider, result.aggregatedVerdict], ["openai", "revise"]);
+      assertEquals(result.revisionRequested, true);
+      assertStringIncludes(result.text, "> Fix the order.");
+    });
+  }, { "a.txt": long, "b.txt": long });
+});
+
 Deno.test("only a change that needs no outside reviewer can fall back to the model that built it", async () => {
   const tools = {
     codex: () => noUsage,
@@ -682,10 +761,14 @@ Deno.test("the council gate needs every seat, on this commit, from the next revi
       outcome: { ...good.outcome, ...astra, unavailable: out(gemini), text: "Met." },
       // Extra fields come with a saved review.
       engineering: { ...good.engineering, durationMs: 4, excludedFiles: [] },
+      security: { ...good.security, text: "Tokens are safe.\nVerdict: approve" },
     });
     assertEquals([result.needsRepair, result.reviseSeats], [true, ["council-ddd"]]);
     assertStringIncludes(result.combinedFindings as string, "### Outcome\nMet.");
     assertEquals(result.engineeringFindings, good.engineering.text);
+    // A stand-in for these two rechecks its own seat's last findings.
+    assertEquals(result.dddFindings, "Fix the order.\nVerdict: revise");
+    assertEquals(result.securityFindings, "Tokens are safe.\nVerdict: approve");
     await assertRejects(() => Deno.stat(snapshot.snapshotDir), Deno.errors.NotFound);
     const receipts = JSON.parse(result.receipts as string);
     assertEquals(receipts.length, requiredSeats(policy).length);

@@ -53,7 +53,7 @@ export const model = {
         }
         const risk=workItem==="missing-model";
         const path=risk?"worker.ts":"note.txt";
-        const repair=["repair","repair-choice","blocked-review","standin-security"].includes(workItem)&&await Deno.stat(a.workingDir+"/note.txt").then(()=>true,()=>false);
+        const repair=["repair","repair-choice","blocked-review","standin-security","standin-declined"].includes(workItem)&&await Deno.stat(a.workingDir+"/note.txt").then(()=>true,()=>false);
         await Deno.writeTextFile(a.workingDir+"/"+path,risk?"handleLateReply()":workItem.endsWith("unsafe-code")?scannerFixture:(workItem.startsWith("sql")||workItem==="auto-sql")?'psql --dbname=prod -c "DROP TABLE customers"' :repair?workItem+"-fixed\n":workItem+"\n");
         if(workItem.startsWith("base-")){
           const file=a.workingDir+"/shared.txt";
@@ -89,6 +89,7 @@ export const model = {
         const seat=a.prompt.includes("Security & Privacy")?"security":"ddd";
         await Deno.writeTextFile(c.repoDir+"/../calls-"+content.replace("-fixed",""),"usual "+seat+"\n",{append:true});
         if(content==="standin-self")throw Error("Could not start the agent");
+        if(seat==="security"&&content.startsWith("standin-declined"))return {dataHandles:[await c.writeResource("answer","fixture",{exitCode:0,output:"I can't do this review.\nVerdict: not reviewed"})]};
         if(seat==="security"&&content!=="standin-cancel")return {dataHandles:[await c.writeResource("answer","fixture",{exitCode:1,output:"You've hit your usage limit"})]};
       }
       const revise=["repair","repair-choice","blocked-review","blocked-review-fixed"].includes(content);
@@ -158,7 +159,7 @@ def answer(text):
     sys.exit(0)
 def unavailable(message):
     sys.exit(message)
-case = next((c for c in ("security", "self", "sensitive", "cancel") if "+standin-" + c in prompt), "")
+case = next((c for c in ("security", "declined", "self", "sensitive", "cancel") if "+standin-" + c in prompt), "")
 assert "Factory-recorded gate evidence" in prompt
 if not case:
     assert tool != "claude"
@@ -178,17 +179,23 @@ if tool == "claude":
     answer("Verdict: approve")
 if (root / "restored").exists():
     answer("Verdict: approve")
+if tool == "codex" and case == "declined":
+    answer("I can't do this review.\nVerdict: not reviewed")
 if tool == "codex":
     unavailable("Error: Not logged in. Run `codex login`")
-if case == "security":
-    first = "Security & Privacy" in prompt and "+standin-security-fixed" not in prompt
+if case in ("security", "declined"):
+    seat = "Security & Privacy" in prompt
+    first = seat and f"+standin-{case}-fixed" not in prompt
+    if seat and not first:
+        # A stand-in rechecks its own seat's last findings, not everyone's.
+        assert "Tokens outlive sign-out." in prompt and "### Council" not in prompt
     answer("Tokens outlive sign-out.\nVerdict: revise" if first else "Verdict: approve")
 unavailable("429 quota exceeded")
 '''
 
 CASES = ("parent-moved","material","auto-sql","revision", "rejected", "received", "restart", "restart-moved", "coverage-retry", "coverage-incomplete", "format-retry", "design-only", "repair-choice","status-choice","required-choice","missing-choice","conflict-choice","guided-unsafe-code","delegated-unsafe-pr","unsafe-code","unsafe-pr","update","late-choice","bold-choice","list-choice","code-choice","full","sql","sql-stale", "full-restart", "full-restart-off", "delegated", "escalate", "blocked-review", "repair", "approved", "stale-design", "invalid-ticket", "missing-model", "ready",
          "base-merged", "base-conflict", "base-late",
-         "standin-security", "standin-self", "standin-sensitive", "standin-cancel")
+         "standin-security", "standin-declined", "standin-self", "standin-sensitive", "standin-cancel")
 
 
 def from_archive(archive, root, repo):
@@ -696,7 +703,7 @@ print(db.read_text() if db.exists() else "[]")
             assert steps.get("council-ddd") != "succeeded" and steps["repair-mechanical"] == "skipped", steps
         else:
             assert data["status"] == "suspended" and steps["await-publication"] == "waiting", steps
-            assert steps["final-council-ddd"] == ("succeeded" if case in ("repair","standin-security","base-late") else "skipped"),steps
+            assert steps["final-council-ddd"] == ("succeeded" if case in ("repair","standin-security","standin-declined","base-late") else "skipped"),steps
             if case.startswith("base-"):
                 tree=root/"trees"/case
                 assert steps["refresh-base"]==steps["refresh-base-final"]=="succeeded",steps
@@ -768,7 +775,12 @@ def cancel_during_review(cmd, ticket, repo, calls):
 
 def check_stand_ins(case, steps, repo, body, calls):
     away = "gpt-6.3-astra (signed out)"
-    if case == "standin-security":
+    if case in ("standin-security", "standin-declined"):
+        if case == "standin-declined":
+            away = "gpt-6.3-astra (declined the review)"
+            # One second chance in each round, not a format retry as well.
+            assert steps["council-security-retry"] == "skipped", steps
+            assert calls.split().count("codex") == 2, calls
         # The stand-in asked for a change, then reviewed the repair.
         assert steps["council-security"] == steps["repair-implement"] == "succeeded", steps
         assert steps["final-council-security-verdict"] == "succeeded", steps

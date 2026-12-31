@@ -44,6 +44,9 @@ or an unverified required outcome. Keep style preferences advisory. On re-review
 check every previous blocker against the new commit and look for regressions.
 
 End with exactly one unquoted line, `Verdict: approve` or `Verdict: revise`.
+If you could not do the assigned review, say why, list anything you did find and
+end with `Verdict: not reviewed`. Another reviewer then does the whole review. Use
+`revise` only for a problem you found in the change or its evidence.
 The workflow combines findings and schedules repairs.
 
 ## Review evidence

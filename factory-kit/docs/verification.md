@@ -56,8 +56,8 @@ cannot prevent a person from using a different push command outside the workflow
 ## When a reviewer is unavailable
 
 A required review is never skipped. If a reviewer is out of usage, signed out, not
-installed or fails to answer, the next one reviews the whole change. For a ticket
-built by Opus the order is:
+installed, fails to answer or declines the review, the next one reviews the whole
+change. For a ticket built by Opus the order is:
 
 | Review | First | Then | Last |
 |---|---|---|---|
@@ -69,11 +69,16 @@ With another driver, the model that builds comes last unless it is a review's fi
 choice. Companies missing from `availableProviders` never stand in. Each reviewer
 starts a new session without the builder's context. A stand-in works from the
 ticket, the approved design, the test results and the whole diff. The usual design
-and security reviewers can also read the rest of the code.
+and security reviewers can also read the rest of the code and every earlier finding.
+A stand-in for them gets the last findings from its own review.
 
 - A change request always stands. Nobody else is asked to overrule it, even if
   the reviewer who made it stopped part-way.
 - An unclear reply goes back to the same reviewer. It never brings in a stand-in.
+- A reviewer that could not do the review ends with `Verdict: not reviewed`. The usual
+  design or security reviewer is asked once more. If it declines again, the next one
+  reviews the change. This never counts as an approval or as a change request, and
+  anything the first reviewer did find stays in the findings.
 - The model that built a change cannot stand in if the ticket is sensitive, touches
   the database, has an ordering risk or changes protected code.
 - The PR lists each stand-in, who was unavailable and why. It says if the same model

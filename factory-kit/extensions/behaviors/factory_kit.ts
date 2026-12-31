@@ -66,6 +66,7 @@ import {
   extractReviewVerdict,
   GeminiCallResult,
   readableVerdict,
+  reviewDeclined,
 } from "./_lib/gemini_client.ts";
 import { callCopilotCli, CopilotCallResult } from "./_lib/copilot_client.ts";
 import { evaluateGates, EvaluateGatesInput, GateEvaluationResult } from "./_lib/gates.ts";
@@ -576,7 +577,7 @@ async function recordReview(
 /** Swamp delivery behavior for ticket validation, review, verification and PR evidence. */
 export const model = {
   type: "@rogueco/factory-kit/delivery",
-  version: "2026.12.29.3",
+  version: "2026.12.31.2",
   globalArguments: z.object({
     projectName: z.string().default("default"),
     /** Optional Google Gemini API key supplied via a Swamp vault for Stage 04/05 cross-provider calls. */
@@ -776,6 +777,8 @@ export const model = {
         reviseSeats: z.array(z.string()),
         summary: z.string(),
         combinedFindings: z.string(),
+        dddFindings: z.string(),
+        securityFindings: z.string(),
         engineeringFindings: z.string(),
         outcomeFindings: z.string(),
         reviewIncomplete: z.boolean().optional(),
@@ -1393,7 +1396,9 @@ export const model = {
           });
         }
         const askAgain = "Resume this run from " + args.reviewerStep + " to ask again.";
-        if (replies.length && finished.length === replies.length) {
+        if (
+          replies.length && finished.length === replies.length && !finished.some(reviewDeclined)
+        ) {
           throw Error(`The ${REVIEW_NAME[role]} review gave no explicit verdict. ${askAgain}`);
         }
         if (args.auth === "apiKey") {
@@ -1882,14 +1887,8 @@ export const model = {
         },
         ctx: SwampCtx,
       ) => {
-        function malformed(text: string) {
-          try {
-            extractReviewVerdict(text);
-            return false;
-          } catch {
-            return true;
-          }
-        }
+        // require_review asks a reviewer that declined once more, then moves on.
+        const malformed = (text: string) => !readableVerdict(text) && !reviewDeclined(text);
         const retries = {
           retryDdd: args.dddSucceeded && malformed(args.dddText),
           retrySecurity: args.securitySucceeded && malformed(args.securityText),
@@ -1980,6 +1979,8 @@ export const model = {
           receipts: JSON.stringify(recordSeats(snapshot, policy, args, reviewIncomplete)),
           summary,
           combinedFindings,
+          dddFindings: args.ddd.text,
+          securityFindings: args.security?.text ?? "",
           engineeringFindings: args.engineering?.text ?? "",
           outcomeFindings: args.outcome?.text ?? "",
           reviewIncomplete,

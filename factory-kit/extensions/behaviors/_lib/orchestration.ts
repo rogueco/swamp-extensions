@@ -47,6 +47,7 @@ export const Unavailable = Reviewer.extend({
     "timed out",
     "stopped with an error",
     "no usable reply",
+    "declined the review",
     "cannot open screenshots",
     "input too long",
   ]),
