@@ -1,5 +1,5 @@
 import { realPath } from "./platform.ts";
-import { type ScanContext, scanText } from "./secret_scan.ts";
+import { type ScanContext, scanReview } from "./secret_scan.ts";
 import { ReviewEvidence, reviewEvidenceText } from "./gates.ts";
 import { imageInstructions, reviewCoverage, Screenshots, writeImages } from "./review_images.ts";
 import { classifyDesign, Lane } from "./delivery_modes.ts";
@@ -244,8 +244,9 @@ export async function prepareReview(
       args.commitSha,
       "--",
     ]);
-    await scanText(
-      [...reviewInputs, reviewContext, imageContext, patch].join("\n"),
+    await scanReview(
+      [...reviewInputs, reviewContext, imageContext].join("\n"),
+      patch,
       "council review",
       ctx.signal,
       ctx,

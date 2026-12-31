@@ -144,7 +144,7 @@ Tool restrictions cannot isolate an agent with shell and filesystem access.
 ## Credential checks
 
 All delivery lanes check the pinned Betterleaks executable before design.
-Pre-review, repair and final verification scan outgoing history. Before sending review text, the controller scans prompts and patches including removals and context. Removing a secret can therefore block external review. Revoke the credential, clean up affected history with the repository owner and replan from a clean base. Never submit the raw patch manually. PR rendering
+Pre-review, repair and final verification scan outgoing history. Before sending review text, the controller scans prompts and patches including removals and context. On lines already in the base, only known credential formats and passwords in connection strings block. Rules that guess from a name such as `password` apply to prompts and added lines, so a change can remove a test password. They don't check removed lines, so a real password without a known format can reach a reviewer. Removing a key or token can still block external review. Revoke the credential, clean up affected history with the repository owner and replan from a clean base. Never submit the raw patch manually. PR rendering
 checks drafts before writing. Full Delivery also checks PR text at publication.
 The controller sends text over stdin in an empty directory with a clean
 environment. The scanner uses built-in rules, redacted silent output, disabled

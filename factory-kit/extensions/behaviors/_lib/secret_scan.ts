@@ -8,8 +8,9 @@ export type ScanContext = {
   writeResource?: (spec: string, name: string, value: unknown) => Promise<unknown>;
 };
 
-// Only fixed categories enter telemetry. Never forward scanner input or diagnostics.
-export async function scanText(
+type Pass = { text: string; knownFormats?: boolean };
+
+export function scanText(
   text: string,
   label: string,
   signal?: AbortSignal,
@@ -18,10 +19,68 @@ export async function scanText(
   stage = "pr",
   commitSha?: string,
 ) {
+  return scan([{ text }], label, signal, ctx, workItem, stage, commitSha);
+}
+
+/**
+ * Scan text and a patch before they go to a reviewer. Known credential formats and passwords in
+ * connection strings block anywhere in the patch. Rules that guess from a name such as `password`
+ * apply to the text and to what the patch adds, so removing a test password does not block.
+ */
+export function scanReview(
+  text: string,
+  patch: string,
+  label: string,
+  signal?: AbortSignal,
+  ctx: ScanContext = {},
+  workItem = "",
+  stage = "pr",
+  commitSha?: string,
+) {
+  return scan(
+    [
+      { text: text + "\n" + patch, knownFormats: true },
+      { text: text + "\n" + newPatchText(patch) },
+    ],
+    label,
+    signal,
+    ctx,
+    workItem,
+    stage,
+    commitSha,
+  );
+}
+
+/** Drop removed lines, context and hunk headings. Keep file headers, paths and added lines. */
+export function newPatchText(patch: string) {
+  const result: string[] = [];
+  let inHunk = false;
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("diff --git ")) inHunk = false;
+    else if (line.startsWith("@@ ")) {
+      inHunk = true;
+      continue;
+    }
+    if (inHunk && /^[- ]/.test(line)) continue;
+    result.push(inHunk && line.startsWith("+") ? line.slice(1) : line);
+  }
+  return result.join("\n");
+}
+
+// Only fixed categories enter telemetry. Never forward scanner input or diagnostics.
+async function scan(
+  passes: Pass[],
+  label: string,
+  signal: AbortSignal | undefined,
+  ctx: ScanContext,
+  workItem: string,
+  stage: string,
+  commitSha?: string,
+) {
   const start = performance.now();
   let status = "error";
   try {
-    if (hasSecret(text)) {
+    if (passes.some((pass) => hasSecret(pass.text, pass.knownFormats))) {
       status = "blocked";
       throw Error("Possible credential in " + label + ". Remove it before publication.");
     }
@@ -31,29 +90,42 @@ export async function scanText(
     );
     const folder = await Deno.makeTempDir({ prefix: "factory-scan-" });
     try {
-      const result = await runCommand("python3", ["-I", helper, "--scan"], folder, {
-        // The default generic URI rule flags our literal loopback test account.
-        // Strip its userinfo only, preserving every other byte on the same line.
-        stdin: text.replace(
-          /\b(postgres(?:ql)?:\/\/)postgres:postgres@(?=(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\/test(?:$|[\s"'`),;]))/gi,
-          "$1",
-        )
-          // A variable passed under its own name is not a value. Quoted and other values still
-          // reach the scanner.
-          .replace(/\bpassword: password(?=\s*[,)])/g, "password"),
-        signal,
-        timeoutSeconds: 45,
-      });
-      if (result.code === 42) {
-        status = "finding";
-        throw Error(
-          "Betterleaks found a possible credential in " + label + ". Remove it before publication.",
+      for (const { text, knownFormats } of passes) {
+        const result = await runCommand(
+          "python3",
+          [
+            "-I",
+            helper,
+            "--scan",
+            ...(knownFormats ? ["--known-formats"] : []),
+          ],
+          folder,
+          {
+            // The default generic URI rule flags our literal loopback test account.
+            // Strip its userinfo only, preserving every other byte on the same line.
+            stdin: text.replace(
+              /\b(postgres(?:ql)?:\/\/)postgres:postgres@(?=(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\/test(?:$|[\s"'`),;]))/gi,
+              "$1",
+            )
+              // A variable passed under its own name is not a value. Quoted and other values still
+              // reach the scanner.
+              .replace(/\bpassword: password(?=\s*[,)])/g, "password"),
+            signal,
+            timeoutSeconds: 45,
+          },
         );
-      }
-      if (!result.success) {
-        throw Error(
-          "Betterleaks scan incomplete. Check the controller with python3 skills/setup-factory/betterleaks.py and install the pinned binary with --install.",
-        );
+        if (result.code === 42) {
+          status = "finding";
+          throw Error(
+            "Betterleaks found a possible credential in " + label +
+              ". Remove it before publication.",
+          );
+        }
+        if (!result.success) {
+          throw Error(
+            "Betterleaks scan incomplete. Check the controller with python3 skills/setup-factory/betterleaks.py and install the pinned binary with --install.",
+          );
+        }
       }
       status = "clean";
     } finally {

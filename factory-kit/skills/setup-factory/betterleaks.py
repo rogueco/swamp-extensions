@@ -77,8 +77,8 @@ def check(path):
                 raise SystemExit("Betterleaks self-test failed")
 
 
-def scan(binary, data):
-    return subprocess.run([binary, *FLAGS], input=data, env=scan_env(os.getcwd()),
+def scan(binary, data, flags=FLAGS):
+    return subprocess.run([binary, *flags], input=data, env=scan_env(os.getcwd()),
                           capture_output=True).returncode
 
 
@@ -108,12 +108,12 @@ def uses_public_database():
     return settings.returncode == 0 and settings.stdout.split("\n") == ["", GO_DATABASE, ""]
 
 
-def without_public_checksums(binary, data):
+def without_public_checksums(binary, data, flags=FLAGS):
     """Drop the checksums that alone cause a finding and that Go publishes. Everything else stays."""
     lines = {x[2] + x[5]: x for x in GO_SUM.finditer(data)}
 
     def flagged(some):
-        if not some or scan(binary, b"\n".join(some)) == 0:
+        if not some or scan(binary, b"\n".join(some), flags) == 0:
             return []
         half = len(some) // 2
         return flagged(some[:half]) + flagged(some[half:]) if half else some
@@ -125,10 +125,10 @@ def without_public_checksums(binary, data):
     return GO_SUM.sub(lambda x: x[1] + x[2] if x[2] + x[5] in public else x[0], data)
 
 
-def scan_text(binary, data):
-    code = scan(binary, data)
-    if code == 42 and (cleared := without_public_checksums(binary, data)) != data:
-        code = scan(binary, cleared)
+def scan_text(binary, data, flags=FLAGS):
+    code = scan(binary, data, flags)
+    if code == 42 and (cleared := without_public_checksums(binary, data, flags)) != data:
+        code = scan(binary, cleared, flags)
     return code
 
 
@@ -173,13 +173,16 @@ def install(archive=None):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--scan", action="store_true", help="Scan stdin locally from an empty scratch directory")
+    cli.add_argument("--known-formats", action="store_true",
+                     help="With --scan, skip low-confidence rules that guess from a name such as password")
     cli.add_argument("--install", action="store_true")
     cli.add_argument("--archive", type=Path, help="Local official release archive for offline setup")
     args = cli.parse_args()
     if args.scan:
         if status()["status"] != "verified" or any(Path.cwd().iterdir()):
             raise SystemExit(2)
-        raise SystemExit(scan_text(str(locate()), sys.stdin.buffer.read()))
+        flags = FLAGS + ["--confidence=medium"] * args.known_formats
+        raise SystemExit(scan_text(str(locate()), sys.stdin.buffer.read(), flags))
     if args.install and status()["status"] != "verified":
         install(args.archive)
     report = status()

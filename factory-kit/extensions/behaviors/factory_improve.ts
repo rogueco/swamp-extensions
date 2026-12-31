@@ -15,7 +15,7 @@ const counts = z.object({
 /** Run the local improvement collector and publish only aggregate counts to Swamp. */
 export const model = {
   type: "@rogueco/factory-kit/improvement",
-  version: "2026.12.31.4",
+  version: "2026.12.31.6",
   globalArguments: z.object({}),
   resources: {
     summary: {

@@ -26,6 +26,8 @@ def checksum(text):
 FLAGGED = "github.com/Example/webauthn v1.2.3 " + checksum("library")
 QUIET = "github.com/example/colour v1.0.0 " + checksum("colour")
 TOKEN = "npm_" + "abc7FghA9p8dzyX1WQ2eV9bk82wg7zvaAh04"
+# Passes a form field along. Only a rule that guesses from the name flags it.
+GUESS = "Current" + "Password: req.Current" + "Password,"
 
 
 class GoChecksums(unittest.TestCase):
@@ -57,8 +59,8 @@ class GoChecksums(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def scan(self, *lines):
-        return leaks.scan_text(str(leaks.locate()), "\n".join(lines).encode())
+    def scan(self, *lines, flags=leaks.FLAGS):
+        return leaks.scan_text(str(leaks.locate()), "\n".join(lines).encode(), flags)
 
     def test_the_scanner_alone_flags_the_sample(self):
         self.assertEqual(leaks.scan(str(leaks.locate()), FLAGGED.encode()), 42)
@@ -113,6 +115,12 @@ class GoChecksums(unittest.TestCase):
                 self.assertEqual(self.scan(line), 42)
         self.assertEqual(self.looked_up, [])
 
+    def test_known_formats_keeps_the_checksum_rule_and_real_formats(self):
+        known = [*leaks.FLAGS, "--confidence=medium"]
+        self.assertEqual(self.scan(GUESS), 42)
+        self.assertEqual(self.scan(GUESS, FLAGGED, flags=known), 0)
+        self.assertEqual(self.scan(GUESS, FLAGGED, TOKEN, flags=known), 42)
+
     def test_many_flagged_lines_stay_blocked(self):
         lines = [FLAGGED.replace("v1.2.3", f"v1.2.{n}") for n in range(21)]
         self.database = "\n".join(lines)
@@ -124,13 +132,16 @@ class GoChecksums(unittest.TestCase):
 class CommandLine(unittest.TestCase):
     def test_exit_codes(self):
         with tempfile.TemporaryDirectory() as folder:
-            def run(text):
-                return subprocess.run([sys.executable, "-I", str(SCRIPT), "--scan"], cwd=folder,
-                                      input=text.encode(), capture_output=True)
+            def run(text, *options):
+                return subprocess.run([sys.executable, "-I", str(SCRIPT), "--scan", *options],
+                                      cwd=folder, input=text.encode(), capture_output=True)
 
             self.assertEqual(run("harmless").returncode, 0)
             found = run(TOKEN)
             self.assertEqual((found.returncode, found.stdout, found.stderr), (42, b"", b""))
+            self.assertEqual(run(GUESS).returncode, 42)
+            self.assertEqual(run(GUESS, "--known-formats").returncode, 0)
+            self.assertEqual(run(TOKEN, "--known-formats").returncode, 42)
             Path(folder, "file").touch()
             self.assertEqual(run("harmless").returncode, 2)
 

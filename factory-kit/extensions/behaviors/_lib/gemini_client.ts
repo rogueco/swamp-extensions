@@ -1,5 +1,5 @@
 import { realPath, windows } from "./platform.ts";
-import { scanText } from "./secret_scan.ts";
+import { scanReview } from "./secret_scan.ts";
 import {
   imageInstructions,
   reviewCoverage,
@@ -797,15 +797,15 @@ async function reviewDiff(
     );
   }
   // Check the whole contextual patch before sending even the first chunk.
-  await scanText(
+  await scanReview(
     [
       system,
       input.prompt,
       input.diffBase,
       diffData.stat,
-      diffData.chunks.map((c) => c.patch).join(""),
       ...(diffData.images ?? []).map((i) => i.path),
     ].join("\n"),
+    diffData.chunks.map((c) => c.patch).join(""),
     "outbound reviewer text",
     signal,
     { repoDir },

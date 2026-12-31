@@ -377,6 +377,68 @@ Deno.test("history scan keeps messages, filenames and added lines that resemble 
   assertThrows(() => outgoingText("unexpected input"));
 });
 
+Deno.test("review scan keeps paths and added lines that resemble patch headers", async () => {
+  const { newPatchText } = await import("../extensions/behaviors/_lib/secret_scan.ts");
+  const patch = [
+    "diff --git a/x b/y",
+    "rename to y",
+    "--- a/x",
+    "+++ b/y",
+    "@@ -1,3 +1,4 @@ func inherited()",
+    " context",
+    "-removed",
+    "--- removed",
+    "+++ added",
+    "+@@ added",
+    "+diff --git added",
+    "\\ No newline at end of file",
+    "diff --git a/z b/z",
+    "+++ b/z",
+  ].join("\n");
+  assertEquals(newPatchText(patch).split("\n"), [
+    "diff --git a/x b/y",
+    "rename to y",
+    "--- a/x",
+    "+++ b/y",
+    "++ added",
+    "@@ added",
+    "diff --git added",
+    "\\ No newline at end of file",
+    "diff --git a/z b/z",
+    "+++ b/z",
+  ]);
+  assertEquals(newPatchText("not a patch\n-kept"), "not a patch\n-kept");
+});
+
+Deno.test("review scan blocks known credential formats on lines the change removes", async () => {
+  const { scanReview } = await import("../extensions/behaviors/_lib/secret_scan.ts");
+  const patch = (line: string) => "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n" + line;
+  const guess = "password" + ' = "' + "correct-horse-" + 'battery"';
+  const formats = [
+    "npm_" + "abc7FghA9p8dzyX1WQ2eV9bk82wg7zvaAh04",
+    "sk_live_" + "a".repeat(24),
+    "https://admin:" + "kT9vQ2xR7m" + "Wz4LpB8n" + "@" + "db.internal/app",
+    "-----BEGIN " + "PRIVATE KEY-----",
+  ];
+  const events: unknown[] = [];
+  const ctx = {
+    writeResource: (_: string, __: string, value: unknown) => Promise.resolve(events.push(value)),
+  };
+  await scanReview("Review", patch("-" + guess), "fixture", undefined, ctx, "test", "council");
+  assertEquals(events.map((v) => (v as { status: string }).status), ["clean"]);
+  await Promise.all([
+    ...formats.flatMap((key) => ["-", " ", "+"].map((mark) => patch(mark + key))),
+    patch("+" + guess),
+  ].map((text) =>
+    assertRejects(() => scanReview("Review", text, "fixture"), Error, "credential in fixture", text)
+  ));
+  await assertRejects(
+    () => scanReview(guess, patch("-old"), "fixture"),
+    Error,
+    "credential in fixture",
+  );
+});
+
 Deno.test("Betterleaks records redacted outcomes and cannot be suppressed inline", async () => {
   const { scanText } = await import("../extensions/behaviors/_lib/secret_scan.ts");
   const logs: unknown[] = [];
