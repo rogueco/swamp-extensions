@@ -1,6 +1,6 @@
 # 2026.12.31.6
 
-The scan before review no longer blocks a change for a line that is already in the base branch and only looks like a password, such as `Password: req.Password`. Rules that guess from a name now apply only to prompts and added lines. Known credential formats and passwords in connection strings still block anywhere in the change, including lines it removes. A real password without a known format, on an old or removed line, can now reach a reviewer. See [Credential checks](docs/verification.md#credential-checks).
+The scan before review no longer blocks a change for a line that is already in the base branch and only looks like a password, such as a form field passed along under its own name. Rules that guess from a name now apply only to prompts and added lines. Known credential formats and passwords in connection strings still block anywhere in the change, including lines it removes. A real password without a known format, on an old or removed line, can now reach a reviewer. See [Credential checks](docs/verification.md#credential-checks).
 
 # 2026.12.31.4
 

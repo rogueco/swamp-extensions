@@ -27,7 +27,7 @@ FLAGGED = "github.com/Example/webauthn v1.2.3 " + checksum("library")
 QUIET = "github.com/example/colour v1.0.0 " + checksum("colour")
 TOKEN = "npm_" + "abc7FghA9p8dzyX1WQ2eV9bk82wg7zvaAh04"
 # Passes a form field along. Only a rule that guesses from the name flags it.
-GUESS = "Current" + "Password: req.Current" + "Password,"
+GUESS = "Library" + "Password: input.Library" + "Password,"
 
 
 class GoChecksums(unittest.TestCase):
