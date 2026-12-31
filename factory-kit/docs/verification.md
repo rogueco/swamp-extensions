@@ -152,6 +152,15 @@ inline exceptions and no online credential validation or identity analysis.
 `secretScan` records the stage, ticket, scanner, duration, result and commit
 when available. A finding or incomplete scan stops the step.
 
+The scanner can mistake a public checksum in Go's `go.sum` for a key. If such a
+line causes a finding, the helper looks up that library and version in Go's
+public checksum database, `sum.golang.org`. The line passes only if the database
+holds exactly the same one, and the rest of the text is then scanned again. Only
+the library's name and version are sent. There is no lookup, and the finding
+stands, if Go isn't installed, if it uses another database or none, or if any
+module is set as private (`GOPRIVATE` or `GONOSUMDB`). The finding also stands if
+the database can't be reached or more than 20 lines are flagged.
+
 To provision an offline controller, supply the official platform archive with
 `python3 -I skills/setup-factory/betterleaks.py --install --archive /path/to/release.tar.gz`.
 The helper prefers `~/.local/bin/betterleaks`, then checks PATH. Every scan

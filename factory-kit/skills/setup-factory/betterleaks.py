@@ -5,8 +5,10 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 VERSION = "2.0.3"
@@ -29,6 +31,10 @@ WINDOWS = os.name == "nt"
 NAME = "betterleaks.exe" if WINDOWS else "betterleaks"
 FLAGS = ["stdin", "--silent", "--redact", "--no-allow-signatures", "--validate=false",
          "--analyze=false", "--exit-code=42", "--log-level=error"]
+
+# A go.sum line, alone or in a patch. Its checksum is public once Go's database returns the same line.
+GO_SUM = re.compile(rb"^([ +-]?)(([\w.~/-]+) (v[\w.+-]+?)(?:/go\.mod)?)( h1:[A-Za-z0-9+/]{43}=)(?=\r?$)", re.M)
+GO_DATABASE = "sum.golang.org"
 
 
 def target():
@@ -69,6 +75,61 @@ def check(path):
                                     capture_output=True, timeout=30)
             if result.returncode != code:
                 raise SystemExit("Betterleaks self-test failed")
+
+
+def scan(binary, data):
+    return subprocess.run([binary, *FLAGS], input=data, env=scan_env(os.getcwd()),
+                          capture_output=True).returncode
+
+
+def published(line, module, version):
+    """Whether Go's public checksum database holds exactly this go.sum line."""
+    import http.client
+    import urllib.request
+
+    def escape(text):
+        return re.sub("[A-Z]", lambda x: "!" + x[0].lower(), text)
+
+    url = f"https://{GO_DATABASE}/lookup/{escape(module)}@{escape(version)}"
+    try:
+        with urllib.request.urlopen(url, timeout=10) as reply:
+            return line in reply.read(65536).decode().split("\n")
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+
+
+def uses_public_database():
+    """Whether Go would check every module here against its public database. A private one is never looked up."""
+    try:
+        settings = subprocess.run(["go", "env", "GONOSUMDB", "GOSUMDB"], capture_output=True,
+                                  text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return settings.returncode == 0 and settings.stdout.split("\n") == ["", GO_DATABASE, ""]
+
+
+def without_public_checksums(binary, data):
+    """Drop the checksums that alone cause a finding and that Go publishes. Everything else stays."""
+    lines = {x[2] + x[5]: x for x in GO_SUM.finditer(data)}
+
+    def flagged(some):
+        if not some or scan(binary, b"\n".join(some)) == 0:
+            return []
+        half = len(some) // 2
+        return flagged(some[:half]) + flagged(some[half:]) if half else some
+
+    found = flagged(list(lines))
+    if not 0 < len(found) <= 20 or not uses_public_database():
+        return data
+    public = {x for x in found if published(*(y.decode() for y in (x, lines[x][3], lines[x][4])))}
+    return GO_SUM.sub(lambda x: x[1] + x[2] if x[2] + x[5] in public else x[0], data)
+
+
+def scan_text(binary, data):
+    code = scan(binary, data)
+    if code == 42 and (cleared := without_public_checksums(binary, data)) != data:
+        code = scan(binary, cleared)
+    return code
 
 
 def install(archive=None):
@@ -118,11 +179,7 @@ if __name__ == "__main__":
     if args.scan:
         if status()["status"] != "verified" or any(Path.cwd().iterdir()):
             raise SystemExit(2)
-        binary = str(locate())
-        if WINDOWS:
-            # exec returns to the caller at once on Windows, before any finding is known.
-            raise SystemExit(subprocess.run([binary, *FLAGS], env=scan_env(os.getcwd())).returncode)
-        os.execve(binary, [binary, *FLAGS], scan_env(os.getcwd()))
+        raise SystemExit(scan_text(str(locate()), sys.stdin.buffer.read()))
     if args.install and status()["status"] != "verified":
         install(args.archive)
     report = status()
