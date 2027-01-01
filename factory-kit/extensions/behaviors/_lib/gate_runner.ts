@@ -1,12 +1,13 @@
 import { absolute, realPath, shellCommand, windows } from "./platform.ts";
 import { scanCommits, type ScanContext } from "./secret_scan.ts";
-import { destructiveChange } from "./content_safety.ts";
+import { destructiveDiff } from "./content_safety.ts";
 import { skillsDir } from "./kit_paths.ts";
 import { runCommand } from "./process.ts";
 import { z } from "npm:zod@4.3.6";
 import { evaluateGates, GateKind, type GateReceipt, InvariantName } from "./gates.ts";
 import { dependencyLockfile, runHygieneCheck } from "./hygiene_check.ts";
 import {
+  addedFaults,
   affectedModel,
   alignCI,
   attachModels,
@@ -15,6 +16,7 @@ import {
   expandMatrix,
   ModelPlan,
   orderingRisks,
+  type Plan,
   possibleOrderingRisk,
   productionPath,
   requireFullTest,
@@ -113,6 +115,49 @@ async function standaloneBudgetId(item: string) {
   ].join("-");
 }
 
+const modelFile = /^docs\/formal\/[a-z][a-z0-9-]*\/factory-model\.json$/;
+
+/**
+ * Faults that a commit lists for its approved models and the approved list lacks. Any other
+ * difference needs a design, so it is not reported here and the gates do not use it.
+ */
+export async function modelAdditions(cwd: string, diffBase: string, formalPlan: string) {
+  const commitSha = await cleanHead(cwd);
+  const base = (await git(cwd, "merge-base", "--", diffBase, commitSha)).trim();
+  const plans = z.array(ModelPlan).parse(JSON.parse(formalPlan));
+  const names = async (...args: string[]) =>
+    (await git(cwd, ...args, "--", "docs/formal")).split("\n").filter((f) => modelFile.test(f));
+  const inherited = await names("ls-tree", "-r", "--name-only", base);
+  const added: (Plan["mutations"][number] & { model: string })[] = [];
+  for (
+    const file of await names(
+      "diff",
+      "--name-only",
+      "--diff-filter=AM",
+      "--no-renames",
+      base,
+      commitSha,
+    )
+  ) {
+    const id = file.split("/")[2];
+    const read = async (at: string) =>
+      ModelPlan.safeParse(
+        await git(cwd, "show", at + ":" + file).then(JSON.parse).catch(() => null),
+      );
+    const proposed = (await read(commitSha)).data;
+    let index = plans.findIndex((p) => p.id === id);
+    const approved = plans[index] ??
+      (inherited.includes(file) ? (await read(base)).data : undefined);
+    if (proposed?.id !== id || approved?.id !== id) continue;
+    const faults = addedFaults(approved, proposed) ?? [];
+    if (!faults.length) continue;
+    if (index < 0) index = plans.length;
+    plans[index] = proposed;
+    added.push(...faults.map((fault) => ({ model: id, ...fault })));
+  }
+  return { commitSha, added, formalPlan: JSON.stringify(plans) };
+}
+
 async function checkDiff(
   cwd: string,
   base: string,
@@ -165,14 +210,18 @@ async function checkDiff(
     }
   }
   if (file + 1 !== changedFiles.length) throw new Error("Incomplete diff for hygiene check");
-  const unsafeFiles = new Set<string>();
+  const destructivePaths: string[] = [];
+  let containsDestructive = false;
   // Zero-context additions alone miss a removed WHERE or a split migration call.
-  // Inspect each changed post-image, including statements spanning several hunks.
+  // Compare both whole versions of each file, including statements spanning several hunks.
   const full = await git(cwd, args[0], "--unified=2147483647", ...args.slice(1));
-  let index = -1, body: string[] = [];
+  let index = -1, body: string[] = [], inBody = false;
   const finishFile = () => {
-    if (index >= 0 && destructiveChange(body.join("\n"))) unsafeFiles.add(changedFiles[index]);
+    const { present, changed } = destructiveDiff(body);
+    containsDestructive ||= present;
+    if (changed) destructivePaths.push(changedFiles[index]);
     body = [];
+    inBody = false;
   };
   for (const row of full.split("\n")) {
     if (row.startsWith("diff --git ")) {
@@ -180,9 +229,8 @@ async function checkDiff(
       index++;
       continue;
     }
-    if (row.startsWith(" ") || (row.startsWith("+") && !row.startsWith("+++ b/"))) {
-      body.push(row.slice(1));
-    }
+    if (inBody) body.push(row);
+    else inBody = row.startsWith("@@ ");
   }
   finishFile();
   if (index + 1 !== changedFiles.length) throw Error("Incomplete SQL approval check");
@@ -193,7 +241,8 @@ async function checkDiff(
       changedFiles,
       declaredComplexity: complexity,
     }),
-    destructivePaths: [...unsafeFiles],
+    destructivePaths,
+    containsDestructive,
     changedLines: addedLines.length + deletedLines,
     changedFiles,
     possibleReplay: modified.some(possibleOrderingRisk),
@@ -360,11 +409,7 @@ export async function runGates(
   });
   // Read inherited mappings at the immutable merge base, never execute candidate commands.
   const files = await git(cwd, "ls-tree", "-r", "--name-only", base, "--", "docs/formal");
-  for (
-    const file of files.split("\n").filter((f) =>
-      /^docs\/formal\/[a-z][a-z0-9-]*\/factory-model\.json$/.test(f)
-    )
-  ) {
+  for (const file of files.split("\n").filter((f) => modelFile.test(f))) {
     const m = ModelPlan.parse(JSON.parse(await git(cwd, "show", base + ":" + file)));
     if (m.id !== file.split("/")[2]) throw Error("Model registry ID mismatch");
     if (controllerIds.has(m.id)) throw Error("Ambiguous controller and repository model " + m.id);
@@ -386,7 +431,7 @@ export async function runGates(
     ) continue;
     const approved = plans.find((p) => p.id === m.id);
     if (approved) {
-      if (JSON.stringify(m) !== JSON.stringify(approved)) {
+      if (!addedFaults(m, approved)) {
         throw Error("Approved plan conflicts with registered model " + m.id);
       }
       continue;
@@ -444,11 +489,12 @@ export async function runGates(
   );
   const configurationBlocked = missingFormal || incomplete.length > 0;
   // A formal exception dismisses a model requirement only, never a review seat.
-  const protectedReview = input.fullDelivery || hygiene.destructivePaths.length > 0 ||
+  // Old destructive SQL in a changed file needs no new approval, but still a full, outside review.
+  const protectedReview = input.fullDelivery || hygiene.containsDestructive ||
     input.priorProtectedReview || mandatory || hygiene.scopeUpgradeRequired ||
     hygiene.upgradedRequireTla;
   // Lane and size alone never stop the builder's model from standing in. Risk does.
-  const outsideReview = hygiene.destructivePaths.length > 0 || input.priorOutsideReview ||
+  const outsideReview = hygiene.containsDestructive || input.priorOutsideReview ||
     mandatory || hygiene.upgradedRequireTla;
   const fullCouncil = protectedReview || hygiene.upgradedComplexity !== "xs";
   const securityExpected = fullCouncil && input.securityEnabled;

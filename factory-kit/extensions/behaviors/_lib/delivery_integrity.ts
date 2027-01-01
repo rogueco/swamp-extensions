@@ -91,6 +91,7 @@ export const PrepareReview = identity.extend({
   reviewInputs: z.array(z.string()).optional(),
   screenshots: Screenshots.optional(),
   design: DesignBinding.optional(),
+  formalPlan: z.string().optional(),
   destructivePaths: z.array(z.string()).optional(),
   response: z.object({
     decision: z.enum(["approve", "reject"]),
@@ -106,7 +107,11 @@ export const PrepareReview = identity.extend({
   commitSha: sha,
   diffBase: z.string().min(1),
 });
-export const Snapshot = PrepareReview.omit({ gateEvidence: true, reviewInputs: true }).extend({
+export const Snapshot = PrepareReview.omit({
+  gateEvidence: true,
+  reviewInputs: true,
+  formalPlan: true,
+}).extend({
   imageContext: z.string().optional(),
   reviewedScreenshots: Screenshots.optional(),
   excludedFiles: z.array(z.string()).optional(),
@@ -147,7 +152,7 @@ export async function prepareReview(
   controller: string,
   ctx: ScanContext = {},
 ) {
-  const { gateEvidence, reviewInputs = [], ...args } = PrepareReview.parse(input);
+  const { gateEvidence, reviewInputs = [], formalPlan, ...args } = PrepareReview.parse(input);
   if (args.reviewers) {
     if (!args.builder) throw Error("Name the builder before choosing reviewers");
     args.reviewers = allowedReviewers(args.reviewers, args.builder, args.outsideReview ?? true);
@@ -185,6 +190,9 @@ export async function prepareReview(
       args.destructiveApproved
         ? "Owner approved destructive SQL for " + args.commitSha
         : "No destructive SQL approval.",
+      ...(formalPlan && formalPlan !== "[]"
+        ? ["Approved model checks, with any faults the owner has since added", formalPlan]
+        : []),
     ].join("\n");
   } else if (args.designDigest) throw Error("Missing design for review");
   if (await cleanHead(args.workingDir) !== args.commitSha) {

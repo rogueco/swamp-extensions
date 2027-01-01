@@ -722,6 +722,7 @@ Deno.test("unattended restarts need the controller's setting, an authorised desi
         [],
         [{ name: "require-approved-design", status: "failed" }],
         [...approved, { name: "check-scope-repair-implement", status: "failed" }],
+        [...approved, { name: "check-scope-model-list", status: "failed" }],
         [approved[0], { name: "pin-review", status: "failed" }],
         [approved[0]],
       ]

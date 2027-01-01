@@ -459,7 +459,7 @@ import {
   productionPath,
   targetFor,
 } from "./_lib/verification_plan.ts";
-import { GateCommand } from "./_lib/gate_runner.ts";
+import { GateCommand, modelAdditions } from "./_lib/gate_runner.ts";
 import { failureSummary } from "./_lib/test_counts.ts";
 
 const plan = {
@@ -626,6 +626,90 @@ Deno.test("source risk and inherited model select only affected paths", () =>
     const final = await runGates({ ...input, phase: "final" });
     assertEquals(final.passed, false);
     assertEquals(final.failedGates[0].id, "seats");
+  }));
+
+Deno.test("a repair can only add faults to an approved model, and the owner decides on that commit", () =>
+  repository(async (workingDir, git) => {
+    const extra = { config: "mutations/SkipLock", invariant: "SeatsKept" };
+    const wider = { ...plan, mutations: [...plan.mutations, extra] };
+    const list = async (id: string, value: unknown) => {
+      const dir = workingDir + "/docs/formal/" + id;
+      await Deno.mkdir(dir, { recursive: true });
+      await Deno.writeTextFile(dir + "/factory-model.json", JSON.stringify(value));
+      await git("add", ".");
+      await git("commit", "--allow-empty", "-qm", "list");
+      return await git("rev-parse", "HEAD");
+    };
+    const approved = JSON.stringify([plan]);
+    const added = async (formalPlan = approved, diffBase = "main") =>
+      (await modelAdditions(workingDir, diffBase, formalPlan)).added;
+    const registered = await list("seats", plan);
+    assertEquals(await added(), []);
+    for (
+      const other of [
+        { ...wider, paths: [...plan.paths, "src/Other.swift"] },
+        { ...wider, configs: ["Seats", "Smaller"] },
+        { ...wider, module: "Other" },
+        { ...plan, mutations: [extra] },
+        { ...plan, mutations: [] },
+        { ...wider, command: "true" },
+      ]
+    ) {
+      await list("seats", other);
+      assertEquals(await added(), [], JSON.stringify(other));
+    }
+    await list("seats", plan);
+    // A model that nobody approved needs a design, however small it is.
+    await list("queue", { ...wider, id: "queue" });
+    assertEquals(await added(), []);
+
+    const commitSha = await list("seats", wider);
+    assertEquals(await added(), [{ model: "seats", ...extra }]);
+    assertEquals(await added(JSON.stringify([wider])), []);
+    // The same rule covers a model the target branch already has.
+    assertEquals(await added("[]", registered), [{ model: "seats", ...extra }]);
+
+    const input = { workItem: "case", workingDir, diffBase: "main" };
+    const check = (lane: "guided" | "full-delivery") =>
+      model.methods.check_model_list.execute({
+        ...input,
+        lane,
+        runId: crypto.randomUUID(),
+        formalPlan: approved,
+      }, evidenceContext);
+    await assertRejects(() => check("full-delivery"), Error, "Full Delivery parked");
+    const [found] = (await check("guided")).dataHandles as { commitSha: string; added: unknown }[];
+    assertEquals([found.commitSha, found.added], [commitSha, [{ model: "seats", ...extra }]]);
+
+    const design = { workItem: "case", digest: "d", formalPlan: approved };
+    const decide = (decision: string, sha = commitSha, workItem = "case") =>
+      model.methods.approve_model_list.execute({
+        ...input,
+        // deno-lint-ignore no-explicit-any
+        design: { ...design, workItem } as any,
+        response: { decision, commitSha: sha, note: "Agreed" },
+      }, evidenceContext);
+    await assertRejects(() => decide("approve", registered), Error, "current commit");
+    await assertRejects(() => decide("reject"), Error, "did not approve");
+    await assertRejects(() => decide("approve", commitSha, "other"), Error, "Wrong design");
+    const [saved] = (await decide("approve")).dataHandles as unknown[];
+    assertEquals(saved, {
+      ...design,
+      formalPlan: JSON.stringify([wider]),
+      modelApproval: { commitSha, added: [{ model: "seats", ...extra }], note: "Agreed" },
+    });
+
+    const gates = (formalPlan: unknown[]) =>
+      runGates({
+        ...input,
+        diffBase: registered,
+        gates: [test],
+        phase: "pre-review",
+        formalPlan: JSON.stringify(formalPlan),
+      });
+    assertEquals((await gates([wider])).deferredGates?.includes("seats"), true);
+    const narrower = { ...plan, mutations: [extra] };
+    await assertRejects(() => gates([narrower]), Error, "conflicts with registered");
   }));
 
 Deno.test("failed Go receipts retain safe test and package identifiers without output", () =>
@@ -2430,6 +2514,96 @@ Deno.test("removing a WHERE on a separate line triggers destructive approval", (
     await git("commit", "-qam", "remove filter");
     const result = await runGates({ workingDir, diffBase, workItem: "case", gates: [test] });
     assertEquals(result.destructivePaths, ["file.txt"]);
+  }));
+
+Deno.test("only destructive SQL that the change adds or edits needs approval", () =>
+  repository(async (workingDir, git) => {
+    // One file for each case, so a single run covers them all.
+    const check = async (cases: Record<string, [string, string]>) => {
+      for (const side of [0, 1]) {
+        for (const [name, texts] of Object.entries(cases)) {
+          await Deno.writeTextFile(workingDir + "/" + name + ".ts", texts[side]);
+        }
+        await git("add", "-A");
+        await git("commit", "-qm", "step");
+      }
+      return await runGates({ workingDir, diffBase: "HEAD~1", workItem: "case", gates: [test] });
+    };
+    const clean = "const stale = `\n  DELETE FROM widgets\n  WHERE seen < $1`;\n";
+    const gap = "\nconst other = 1;\n\n";
+    const purge = (age: string, guard = "") =>
+      `function purge() {\n${guard}  const age = ${age};\n\n  if (age) {\n    run("DELETE FROM widgets WHERE seen < ?", age);\n  }\n\n  done();\n}\n\n`;
+    const inner = purge("day").replace("function ", "").replace(/^(?=.)/gm, "  ");
+    const unchanged: Record<string, [string, string]> = {
+      "an edit elsewhere": [clean + gap + "a();\n", clean + gap + "b();\n"],
+      "lines added above": [clean + gap, "import x;\n" + gap + clean + gap],
+      "lines removed above": ["old();\n" + gap + clean, gap + clean],
+      "another function edited": [
+        purge("day") + "function b() {\n  one();\n}\n",
+        purge("day") + "function b() {\n  two();\n}\n",
+      ],
+      "another method edited": [
+        "class Store {\n" + inner + "  b() {\n    one();\n  }\n}\n",
+        "class Store {\n" + inner + "  b() {\n    two();\n  }\n}\n",
+      ],
+      "an old statement removed": [clean + gap + "run(`DROP TABLE gadgets`);\n", clean + gap],
+    };
+    const kept = await check(unchanged);
+    assertEquals(kept.destructivePaths, []);
+    // The files still hold destructive SQL, so the builder may not be the only reviewer.
+    assertEquals([kept.protectedReview, kept.outsideReview], [true, true]);
+    const raw = "DELETE FROM widgets\n\nWHERE seen < 9;\n";
+    const changed: Record<string, [string, string]> = {
+      "a new statement": [gap, gap + clean],
+      "a copy of an old statement": [clean + gap, clean + gap + clean],
+      "a different table": [clean, clean.replace("widgets", "gadgets")],
+      "a wider condition": [clean, clean.replace("seen < $1", "seen < $1 OR true")],
+      "a removed condition": [clean, clean.replace("\n  WHERE seen < $1", "")],
+      "a condition removed after a blank line": [raw + gap, "DELETE FROM widgets\n\n" + gap],
+      "a condition removed at the end": [raw, "DELETE FROM widgets\n"],
+      "a condition commented out": [clean, clean.replace("WHERE", "-- WHERE")],
+      "a query edited above a blank line": [
+        "WITH old AS (SELECT 1)\n\nDELETE FROM widgets USING old;\n",
+        "WITH old AS (SELECT 2)\n\nDELETE FROM widgets USING old;\n",
+      ],
+      "a value changed earlier in its function": [purge("month"), purge("0")],
+      "a guard removed earlier in its function": [purge("day", "  check();\n\n"), purge("day")],
+      "an edit later in its function": [purge("day"), purge("day").replace("done", "retry")],
+      "an annotation above its function": ["@dry\n" + purge("day"), "@live\n" + purge("day")],
+      "a value changed in its method": [
+        "class Store {\n" + inner + "}\n",
+        "class Store {\n" + inner.replace("day", "0") + "}\n",
+      ],
+      "a guard removed beside it": ["if (dry) return;\n" + clean, clean],
+      "a guard removed from a second copy": [
+        clean + gap + "if (dry) return;\n" + clean,
+        clean + gap + clean,
+      ],
+      "a statement moved": [clean + gap + "a();\nb();\n\n", gap + "a();\nb();\n\n" + clean],
+      "a bounded delete widened": [
+        "DELETE FROM widgets\nWHERE id = $1;\n",
+        "DELETE FROM widgets\nWHERE id > $1;\n",
+      ],
+      "a comment opened": [
+        "/*\nSELECT 1;\n\nDROP TABLE widgets;\n\nSELECT 2;\n*/\n",
+        "SELECT 1;\n\nDROP TABLE widgets;\n\nSELECT 2;\n",
+      ],
+      "a different database": [
+        'psql --dbname=test -c "DROP TABLE widgets"\n',
+        'psql --dbname=live -c "DROP TABLE widgets"\n',
+      ],
+    };
+    const names = Object.keys(changed).map((name) => name + ".ts");
+    assertEquals((await check(changed)).destructivePaths, names.sort());
+    await git("mv", "a new statement.ts", "renamed.ts");
+    await git("commit", "-qm", "rename");
+    const renamed = await runGates({
+      workingDir,
+      diffBase: "HEAD~1",
+      workItem: "case",
+      gates: [test],
+    });
+    assertEquals(renamed.destructivePaths, ["renamed.ts"]);
   }));
 
 Deno.test("PR updates replace only marked evidence, and reject ambiguous markers", async () => {

@@ -138,7 +138,7 @@ Deno.test("published workflow links the approval, mechanical, security and PR ev
     if (report) assertEquals([report.guard, report.allowFailure], [undefined, true]);
   }
   const waits = Array.from(steps.values()).filter((s) => s.task.type === "wait_for_signal");
-  assertEquals(waits.length, 5);
+  assertEquals(waits.length, 6);
   for (const wait of waits) assertStringIncludes(wait.guard, 'inputs.lane == "full-delivery"');
   const phases = ["converge-implement", "converge-verify-tests"].map((id) => step(id).task.inputs);
   const prefixes = phases.map((p) => p.prompt.split("Stage assignment")[0]);
@@ -181,6 +181,7 @@ Deno.test("published workflow links the approval, mechanical, security and PR ev
       "OutsideReviewRespected",
       "BuilderReviewsLast",
       "ChangeRequestStands",
+      "AddedChecksApproved",
     ]
   ) assertStringIncludes(lifecycle, inv + " ==");
   assertEquals(
@@ -203,6 +204,17 @@ Deno.test("published workflow links the approval, mechanical, security and PR ev
     for (const status of ["none", "required"]) {
       assertStringIncludes(step(writer).task.inputs.prompt, "Escalation: " + status);
     }
+  }
+  // The owner's decision on added faults comes after the repair and before any check uses them.
+  const chain = ["check-scope-model-list", "model-list-approval", "approve-model-list"];
+  assertEquals(chain.map((name) => step(name).dependsOn[0].step), [
+    "check-scope-repair-implement",
+    ...chain.slice(0, 2),
+  ]);
+  assertStringIncludes(step("model-list-approval").guard, 'inputs.lane == "full-delivery"');
+  assertStringIncludes(step("repair-implement").task.inputs.prompt, "asks the owner");
+  for (const pin of ["pin-review", "pin-final-review"]) {
+    assertStringIncludes(step(pin).task.inputs.formalPlan, "attributes.formalPlan");
   }
   assertStringIncludes(step("repair-mechanical").guard, "configurationBlocked");
   assertEquals(

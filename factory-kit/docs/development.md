@@ -587,13 +587,14 @@ these rules within the bounds in [Main.cfg](../formal/delivery-lifecycle/Main.cf
 | `BuilderReviewsLast` | On other changes it stands in only when nobody else can review. |
 | `ChangeRequestStands` | Nobody else is asked to overrule a change request. |
 | `DesignGateRespected` | Each implementation needs an authorization before build. |
-| `UnattendedFullDelivery` | Full Delivery never accepts an owner decision, revision or destructive SQL approval. |
+| `UnattendedFullDelivery` | Full Delivery never accepts an owner decision, revision, destructive SQL approval or added fault. |
 | `MaterialRequiresOwner` | Guided and material decisions require the owner. |
 | `PlanOnlyNeverBuilds` | Design Only cannot enter an implementation stage. |
 | `PublicationOptIn` | The factory can publish only in Full Delivery. |
 | `FullCouncilRequired` | Every Full Delivery review covers all four seats. |
 | `ReviewUsesDesign` | Review receipts refer to the approved design. |
 | `DestructiveChangeApproved` | A flagged change requires approval of the reviewed head. |
+| `AddedChecksApproved` | Faults added to an approved model need the owner's approval of that commit before the final checks count. |
 | `RevisionRequiresOwner` | A design revised within a run always needs a fresh owner decision, even if all choices are routine. |
 | `BoundedRestarts` | Unattended Full Delivery restarts stop at the limit. |
 | `RestartIsReauthorized` | A restart never builds on an earlier run's authorization. |

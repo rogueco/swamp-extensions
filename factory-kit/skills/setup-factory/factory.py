@@ -16,7 +16,7 @@ import sys
 import tempfile
 import uuid
 
-VERSION = "2026.12.31.6"
+VERSION = "2027.01.01.1"
 PULL = "swamp extension pull @rogueco/"
 
 

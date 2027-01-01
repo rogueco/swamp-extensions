@@ -44,6 +44,7 @@ export const model = {
         await git(a.workingDir,"merge","-q","-X","ours","-m","keep both","main");
         return {dataHandles:[await c.writeResource("answer","fixture",{exitCode:0,output:"Merged\nEscalation: none"})]};
       }
+      const modelCases=["model-list","model-list-rejected","model-list-full"];
       const scannerFixture="npm_"+"abc7FghA9p8dzyX1WQ2eV9bk82wg7zvaAh04";
       if(!a.readOnly){
         if(a.prompt.includes("Stage assignment")){
@@ -53,8 +54,17 @@ export const model = {
         }
         const risk=workItem==="missing-model";
         const path=risk?"worker.ts":"note.txt";
-        const repair=["repair","repair-choice","blocked-review","standin-security","standin-declined"].includes(workItem)&&await Deno.stat(a.workingDir+"/note.txt").then(()=>true,()=>false);
+        const repair=["repair","repair-choice","blocked-review","standin-security","standin-declined"].concat(modelCases).includes(workItem)&&await Deno.stat(a.workingDir+"/note.txt").then(()=>true,()=>false);
         await Deno.writeTextFile(a.workingDir+"/"+path,risk?"handleLateReply()":workItem.endsWith("unsafe-code")?scannerFixture:(workItem.startsWith("sql")||workItem==="auto-sql")?'psql --dbname=prod -c "DROP TABLE customers"' :repair?workItem+"-fixed\n":workItem+"\n");
+        if(modelCases.includes(workItem)){
+          const dir=a.workingDir+"/docs/formal/counter/",faults={SkipLock:"NoLostUpdate",...(repair?{Reorder:"KeepsOrder"}:{})};
+          await Deno.mkdir(dir+"mutations",{recursive:true});
+          await Deno.writeTextFile(dir+"Counter.tla","---- MODULE Counter ----\n====\n");
+          await Deno.writeTextFile(dir+"Counter.cfg","INVARIANTS\n  NoLostUpdate\n  KeepsOrder\n");
+          for(const [name,rule] of Object.entries(faults))await Deno.writeTextFile(dir+"mutations/"+name+".cfg","INVARIANT "+rule+"\n");
+          const mutations=Object.entries(faults).map(([name,invariant])=>({config:"mutations/"+name,invariant}));
+          await Deno.writeTextFile(dir+"factory-model.json",JSON.stringify({id:"counter",module:"Counter",paths:["note.txt"],configs:["Counter"],mutations}));
+        }
         if(workItem.startsWith("base-")){
           const file=a.workingDir+"/shared.txt";
           await Deno.writeTextFile(file,(await Deno.readTextFile(file)).replace("first","ticket"));
@@ -92,7 +102,8 @@ export const model = {
         if(seat==="security"&&content.startsWith("standin-declined"))return {dataHandles:[await c.writeResource("answer","fixture",{exitCode:0,output:"I can't do this review.\nVerdict: not reviewed"})]};
         if(seat==="security"&&content!=="standin-cancel")return {dataHandles:[await c.writeResource("answer","fixture",{exitCode:1,output:"You've hit your usage limit"})]};
       }
-      const revise=["repair","repair-choice","blocked-review","blocked-review-fixed"].includes(content);
+      if(content==="model-list-fixed"&&!a.prompt.includes('with any faults the owner has since added'))throw Error("Missing approved model list");
+      const revise=["repair","repair-choice","blocked-review","blocked-review-fixed"].concat(modelCases).includes(content);
       // Fail just one decision in each round. Repeating a valid seat would
       // hide the distinction between malformed output and an actual revision.
       const malformed=(content==="repair" && a.prompt.includes("Security & Privacy")) ||
@@ -193,9 +204,22 @@ if case in ("security", "declined"):
 unavailable("429 quota exceeded")
 '''
 
+# Stands in for TLC. A configuration of one rule is a planted fault, which breaks that rule.
+CHECKER = """#!/usr/bin/env python3
+import pathlib, sys
+rules = pathlib.Path("run.cfg").read_text().split()
+if rules[0] == "INVARIANT":
+    print("Error: Invariant " + rules[1] + " is violated.")
+    sys.exit(12)
+print("Model checking completed. No error has been found.")
+"""
+MODEL = dict(id="counter", module="Counter", paths=["note.txt"], configs=["Counter"],
+             mutations=[dict(config="mutations/SkipLock", invariant="NoLostUpdate")])
+
 CASES = ("parent-moved","material","auto-sql","revision", "rejected", "received", "restart", "restart-moved", "coverage-retry", "coverage-incomplete", "format-retry", "design-only", "repair-choice","status-choice","required-choice","missing-choice","conflict-choice","guided-unsafe-code","delegated-unsafe-pr","unsafe-code","unsafe-pr","update","late-choice","bold-choice","list-choice","code-choice","full","sql","sql-stale", "full-restart", "full-restart-off", "delegated", "escalate", "blocked-review", "repair", "approved", "stale-design", "invalid-ticket", "missing-model", "ready",
          "base-merged", "base-conflict", "base-late",
-         "standin-security", "standin-declined", "standin-self", "standin-sensitive", "standin-cancel")
+         "standin-security", "standin-declined", "standin-self", "standin-sensitive", "standin-cancel",
+         "model-list", "model-list-rejected", "model-list-full")
 
 
 def from_archive(archive, root, repo):
@@ -308,7 +332,11 @@ def smoke(root, installed, archive=None, cases=CASES):
     for name in ("agy", "codex", "claude"):
         (tools / name).write_text(REVIEWER)
         (tools / name).chmod(0o700)
-    os.environ.update(PATH=f"{tools}{os.pathsep}{os.environ['PATH']}", CLAUDECODE="1", ANTHROPIC_API_KEY="fixture")
+    (tools / "java").write_text(CHECKER)
+    (tools / "java").chmod(0o700)
+    (tools / "checker.jar").touch()
+    os.environ.update(PATH=f"{tools}{os.pathsep}{os.environ['PATH']}", CLAUDECODE="1", ANTHROPIC_API_KEY="fixture",
+                      TLA2TOOLS_JAR=str(tools / "checker.jar"), JAVA=str(tools / "java"))
     client = repo / "extensions/behaviors/_lib/gemini_client.ts"
     flow = Path("workflows/workflow-factory-deliver.yaml")
     (repo / flow).parent.mkdir(exist_ok=True)
@@ -438,6 +466,9 @@ print(db.read_text() if db.exists() else "[]")
                             "commit","--allow-empty","-qm","existing work"],cwd=tree,check=True)
             head=subprocess.check_output(["git","rev-parse","HEAD"],cwd=tree,text=True).strip()
             ticket.update(lane="delegated",restartFrom="00000000-0000-4000-8000-000000000001",restartHead=head)
+        if case.startswith("model-list"):
+            ticket.update(complexity="small",enableGeminiReview=True,enableCodexSecurity=True)
+            ticket["designNoteMarkdown"]+="\nFORMAL_MODEL "+json.dumps(MODEL)
         if case=="delegated":
             ticket.update(driver="opus",longHelperTrial=True)
         if case.startswith("coverage-"):
@@ -445,7 +476,7 @@ print(db.read_text() if db.exists() else "[]")
                                        "Fine total: When a week passes, add the weekly charge."])
         if case in ("design-only","delegated","format-retry") or case.startswith("coverage-"):
             del ticket["designNoteMarkdown"]
-        if case in ("material","auto-sql","full","update","unsafe-code","unsafe-pr","status-choice","required-choice","missing-choice","conflict-choice","full-restart","full-restart-off"):
+        if case in ("material","auto-sql","full","update","unsafe-code","unsafe-pr","status-choice","required-choice","missing-choice","conflict-choice","full-restart","full-restart-off","model-list-full"):
             gates=[dict(id="suite",kind="test",command=ticket.pop("verifyCommand"),preReview=case in ("full","update"))]
             ticket.update(lane="full-delivery",sourceRemote="origin",enableGeminiReview=True,gates=gates)
             (repo/"factory-kit.yaml").write_text(json.dumps(dict(schemaVersion=2,delivery={
@@ -511,6 +542,16 @@ print(db.read_text() if db.exists() else "[]")
             # Only the missing reviews run again. The build and finished design review stay.
             assert sorted(calls.read_text().split())==["agy","agy","codex"],calls.read_text()
             assert head==subprocess.check_output(["git","rev-parse","HEAD"],cwd=root/"trees"/case,text=True)
+        if case in ("model-list","model-list-rejected"):
+            # The repair listed one more fault. Nothing checks it until the owner has answered.
+            steps={s["name"]:s["status"] for j in data["jobs"] for s in j["steps"]}
+            assert data["status"]=="suspended" and steps["model-list-approval"]=="waiting",(steps,data.get("error"))
+            assert steps["verify-machine-gates"]=="pending",steps
+            head=subprocess.check_output(["git","rev-parse","HEAD"],cwd=root/"trees"/case,text=True).strip()
+            payload=dict(decision="approve" if case=="model-list" else "reject",commitSha=head,note="Reviewed the added fault")
+            subprocess.run(["swamp","workflow","signal",data["signalWaits"][0]["waitId"],"--payload",json.dumps(payload),"--no-telemetry"],cwd=repo,check=True,capture_output=True,timeout=60)
+            result=subprocess.run(["swamp","workflow","resume",workflow,"--run",data["id"],"--json","--no-telemetry"],cwd=repo,text=True,capture_output=True,timeout=120)
+            data=json.loads(result.stdout)
         if case.startswith("sql"):
             assert data["status"]=="suspended",data.get("error")
             head=subprocess.check_output(["git","rev-parse","HEAD"],cwd=root/"trees"/case,text=True).strip()
@@ -606,7 +647,7 @@ print(db.read_text() if db.exists() else "[]")
                                   cwd=repo,text=True,capture_output=True,timeout=60)
             assert result.stdout.strip(),result.stderr
             data=json.loads(result.stdout)
-        if data.get("status")=="failed" and not case.endswith("-choice") and case not in ("material","auto-sql","full-restart","full-restart-off","restart-moved","coverage-incomplete","guided-unsafe-code","delegated-unsafe-pr","unsafe-code","unsafe-pr","sql-stale","late-choice","invalid-ticket","missing-model","rejected","stale-design","blocked-review"):
+        if data.get("status")=="failed" and not case.endswith("-choice") and case not in ("material","auto-sql","full-restart","full-restart-off","restart-moved","coverage-incomplete","guided-unsafe-code","delegated-unsafe-pr","unsafe-code","unsafe-pr","sql-stale","late-choice","invalid-ticket","missing-model","rejected","stale-design","blocked-review","model-list-rejected","model-list-full"):
             print([s.get("error") for j in data["jobs"] for s in j["steps"] if s["status"]=="failed"],data.get("error"))
         steps = {s["name"]: s["status"] for j in data["jobs"] for s in j["steps"]}
         assert not list((repo/".swamp/factory-reviews").glob("*")), "stale review checkout"
@@ -690,6 +731,13 @@ print(db.read_text() if db.exists() else "[]")
             assert summary(root,"begin",data["id"])["outcome"] is None
             assert report["run"]["inputs"]["lane"]=="design-only" and report["run"]["inputs"]["issueKey"]=="",report["run"]
             assert steps["lead-design"]=="succeeded" and not (root/"trees"/case).exists()
+        elif case=="model-list-rejected":
+            assert data["status"]=="failed" and steps["approve-model-list"]=="failed",steps
+            assert steps["verify-machine-gates"]!="succeeded" and "did not approve" in result.stdout,steps
+        elif case=="model-list-full":
+            assert steps["check-scope-model-list"]=="failed" and "Full Delivery parked" in result.stdout,steps
+            assert steps["verify-machine-gates"]!="succeeded",steps
+            assert not (remote/"refs/heads/factory"/case).exists()
         elif case=="blocked-review":
             assert data["status"]=="failed" and steps["final-check-council-gate"]=="succeeded",steps
             assert steps["require-pr-evidence"]=="failed" and steps["await-publication"]=="skipped",steps
@@ -703,7 +751,12 @@ print(db.read_text() if db.exists() else "[]")
             assert steps.get("council-ddd") != "succeeded" and steps["repair-mechanical"] == "skipped", steps
         else:
             assert data["status"] == "suspended" and steps["await-publication"] == "waiting", steps
-            assert steps["final-council-ddd"] == ("succeeded" if case in ("repair","standin-security","standin-declined","base-late") else "skipped"),steps
+            assert steps["final-council-ddd"] == ("succeeded" if case in ("repair","standin-security","standin-declined","base-late","model-list") else "skipped"),steps
+            assert steps["model-list-approval"]==("succeeded" if case=="model-list" else "skipped"),steps
+            if case=="model-list":
+                # One intact check and both faults, the added one included.
+                ledger = max((repo/".swamp/factory-evidence").glob("factory-formal-*.json"),key=lambda p:p.stat().st_mtime)
+                assert json.loads(ledger.read_text())["attempts"]==3, ledger.read_text()
             if case.startswith("base-"):
                 tree=root/"trees"/case
                 assert steps["refresh-base"]==steps["refresh-base-final"]=="succeeded",steps

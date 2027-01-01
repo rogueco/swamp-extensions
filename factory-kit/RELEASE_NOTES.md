@@ -1,3 +1,19 @@
+# 2027.01.01.1
+
+Two owner questions are now narrower, so a long ticket stops less often.
+
+- Destructive SQL needs approval only if the ticket adds it, or changes the statement or the
+  function that runs it. Before, editing any part of a file that already contained a delete
+  or a drop asked the owner, and asked again for every new commit. Moving, copying,
+  uncommenting or renaming still asks. A file with old destructive SQL still gets a full
+  review that the builder's model cannot do alone. The check does not notice a new caller
+  for an old statement, or a changed value that another function passes to it. Reviewers
+  still see those. See [Destructive SQL](docs/verification.md#destructive-sql).
+- The council repair can add planted faults to an approved model without a restart. In Guided
+  and Delegated the run waits for the owner at `model-list-approval`, then checks the longer
+  list. Full Delivery parks, as it did before. Any other change to a model still needs an
+  approved design. See [Faults added during a repair](docs/verification.md#faults-added-during-a-repair).
+
 # 2026.12.31.6
 
 The scan before review no longer blocks a change for a line that is already in the base branch and only looks like a password, such as a form field passed along under its own name. Rules that guess from a name now apply only to prompts and added lines. Known credential formats and passwords in connection strings still block anywhere in the change, including lines it removes. A real password without a known format, on an old or removed line, can now reach a reviewer. See [Credential checks](docs/verification.md#credential-checks).

@@ -46,6 +46,7 @@ import {
   evidenceStore,
   ExceptionRecord,
   FormalBudget,
+  modelAdditions,
   runGates,
   RunGatesInput,
 } from "./_lib/gate_runner.ts";
@@ -520,6 +521,37 @@ async function park(
   throw Error("Full Delivery parked: " + reason);
 }
 
+const ModelAdditions = z.object({
+  commitSha: z.string(),
+  added: z.array(z.object({
+    model: z.string(),
+    config: z.string(),
+    invariant: z.string(),
+    temporal: z.boolean().optional(),
+  })),
+  formalPlan: z.string(),
+});
+const SavedDesign = z.object({
+  workItem: z.string(),
+  ...DecisionRecord.shape,
+  ...Restart.shape,
+  path: z.string(),
+  digest: z.string(),
+  runId: z.uuid(),
+  ownerDecisions: z.string(),
+  markdown: z.string(),
+  bytes: z.number().int().nonnegative(),
+  formalPlan: z.string().optional(),
+  // The design text never changes here. This records what the owner added to its model list.
+  modelApproval: ModelAdditions.omit({ formalPlan: true }).extend({ note: z.string() }).optional(),
+  check: CheckResult,
+});
+const ModelListInput = z.object({
+  workItem: z.string().min(1),
+  workingDir: z.string().min(1),
+  diffBase: z.string().min(1),
+});
+
 const AgentReply = z.object({ exitCode: z.number(), output: z.string() });
 type AgentReply = z.infer<typeof AgentReply>;
 
@@ -577,7 +609,7 @@ async function recordReview(
 /** Swamp delivery behavior for ticket validation, review, verification and PR evidence. */
 export const model = {
   type: "@rogueco/factory-kit/delivery",
-  version: "2026.12.31.6",
+  version: "2027.01.01.1",
   globalArguments: z.object({
     projectName: z.string().default("default"),
     /** Optional Google Gemini API key supplied via a Swamp vault for Stage 04/05 cross-provider calls. */
@@ -701,6 +733,12 @@ export const model = {
       lifetime: "infinite",
       garbageCollection: "90d",
     },
+    modelAdditions: {
+      description: "Faults that a repair added to an approved model, for the owner to approve",
+      schema: ModelAdditions.extend({ workItem: z.string() }),
+      lifetime: "infinite",
+      garbageCollection: "90d",
+    },
     reviewSnapshot: {
       description: "Detached council checkout",
       schema: Snapshot,
@@ -736,19 +774,7 @@ export const model = {
     },
     savedDesignNote: {
       description: "Saved Domain Design Note path and deterministic Minto/DDD check result",
-      schema: z.object({
-        workItem: z.string(),
-        ...DecisionRecord.shape,
-        ...Restart.shape,
-        path: z.string(),
-        digest: z.string(),
-        runId: z.uuid(),
-        ownerDecisions: z.string(),
-        markdown: z.string(),
-        bytes: z.number().int().nonnegative(),
-        formalPlan: z.string().optional(),
-        check: CheckResult,
-      }),
+      schema: SavedDesign,
       lifetime: "infinite",
       garbageCollection: "90d",
     },
@@ -828,6 +854,74 @@ export const model = {
           );
         }
         return { dataHandles: [] };
+      },
+    },
+    check_model_list: {
+      description:
+        "Find faults that a repair added to an approved model before any check uses them",
+      arguments: ModelListInput.extend({ lane: Lane, runId: z.uuid(), formalPlan: z.string() }),
+      execute: async (
+        args: z.infer<typeof ModelListInput> & { lane: Lane; runId: string; formalPlan: string },
+        ctx: SwampCtx,
+      ) => {
+        const found = await modelAdditions(args.workingDir, args.diffBase, args.formalPlan);
+        if (found.added.length && args.lane === "full-delivery") {
+          return await park(
+            ctx,
+            args.workItem,
+            args.runId,
+            "The repair added faults to an approved model at " + found.commitSha +
+              ". Approve them in a Guided restart: " + found.added.map((x) => x.config).join(", "),
+          );
+        }
+        return {
+          dataHandles: [
+            await ctx.writeResource("modelAdditions", "model-additions-" + args.workItem, {
+              workItem: args.workItem,
+              ...found,
+            }),
+          ],
+        };
+      },
+    },
+    approve_model_list: {
+      description: "Add the faults the owner approved on this exact commit to the saved model list",
+      arguments: ModelListInput.extend({
+        design: SavedDesign,
+        response: z.object({
+          decision: z.enum(["approve", "reject"]),
+          commitSha: z.string(),
+          note: z.string().trim().min(1),
+        }),
+      }),
+      execute: async (
+        args: z.infer<typeof ModelListInput> & {
+          design: z.infer<typeof SavedDesign>;
+          response: { decision: string; commitSha: string; note: string };
+        },
+        ctx: SwampCtx,
+      ) => {
+        const { formalPlan, ...found } = await modelAdditions(
+          args.workingDir,
+          args.diffBase,
+          args.design.formalPlan ?? "[]",
+        );
+        if (args.design.workItem !== args.workItem) throw Error("Wrong design for this ticket");
+        if (args.response.commitSha !== found.commitSha) {
+          throw Error("Added model checks need an owner decision on the current commit");
+        }
+        if (args.response.decision !== "approve") {
+          throw Error("The owner did not approve the added model checks");
+        }
+        return {
+          dataHandles: [
+            await ctx.writeResource("savedDesignNote", "design-note-" + args.workItem, {
+              ...args.design,
+              formalPlan,
+              modelApproval: { ...found, note: args.response.note },
+            }),
+          ],
+        };
       },
     },
     validate_ticket: {
