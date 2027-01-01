@@ -19,7 +19,7 @@
     "stage": "deno run --allow-read --allow-write --allow-run=swamp,deno scripts/stage.ts",
     "factory": "deno run --allow-read --allow-write --allow-run=swamp,git scripts/factory.ts",
     "coordinate": "deno run --allow-read --allow-write --allow-run=swamp,git,/bin/ps scripts/coordination.ts",
-    "test:cleanup": "python3 -B scripts/test_cleanup.py",
+    "test:cleanup": "python3 -B scripts/test_cleanup.py && python3 -B scripts/test_scan.py",
     "test:sync": "deno cache --no-config --no-lock skills/setup-factory/usage.ts && python3 -B scripts/test_sync.py",
     "ticket": "deno run --allow-read --allow-write --allow-run=swamp,git,gh,bash scripts/ticket.ts"
   },

@@ -89,8 +89,11 @@ const SECRET_PATTERNS: Array<{ code: string; label: string; regex: RegExp }> = [
   },
 ];
 
-export function hasSecret(text: string) {
-  return SECRET_PATTERNS.some((p) => p.regex.test(text));
+/** With `knownFormats`, skip the rule that guesses from a name such as `password`. */
+export function hasSecret(text: string, knownFormats = false) {
+  return SECRET_PATTERNS.some((p) =>
+    !(knownFormats && p.code === "secret.hardcoded-assignment") && p.regex.test(text)
+  );
 }
 const COMMENT_LINE = /^\s*(\/\/|#|\/\*|\*|--)/;
 const TECHNICAL_STANDARD_PREFIX =

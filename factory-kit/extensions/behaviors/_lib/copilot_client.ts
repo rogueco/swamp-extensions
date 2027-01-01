@@ -1,4 +1,4 @@
-import { scanText } from "./secret_scan.ts";
+import { scanReview } from "./secret_scan.ts";
 import { z } from "npm:zod@4.3.6";
 import { runCommand } from "./process.ts";
 import {
@@ -79,8 +79,9 @@ export async function callCopilotCli(
   const prompt = input.readOnly && input.requireVerdict
     ? `${READ_ONLY_REVIEW_HEADER}\n\n${input.prompt}`
     : input.prompt;
-  await scanText(
-    [prompt, base, diff?.stat, diff?.chunks.map((c) => c.patch).join("")].join("\n"),
+  await scanReview(
+    [prompt, base, diff?.stat].join("\n"),
+    diff?.chunks.map((c) => c.patch).join("") ?? "",
     "outbound Copilot text",
     signal,
     { repoDir },

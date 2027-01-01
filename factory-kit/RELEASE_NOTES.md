@@ -1,3 +1,11 @@
+# 2026.12.31.6
+
+The scan before review no longer blocks a change for a line that is already in the base branch and only looks like a password, such as a form field passed along under its own name. Rules that guess from a name now apply only to prompts and added lines. Known credential formats and passwords in connection strings still block anywhere in the change, including lines it removes. A real password without a known format, on an old or removed line, can now reach a reviewer. See [Credential checks](docs/verification.md#credential-checks).
+
+# 2026.12.31.4
+
+The secret scan no longer stops a delivery for a public checksum in Go's `go.sum`. A flagged line passes only if Go's public checksum database holds exactly the same one. Everything else is blocked as before, including when the database can't be reached. The lookup sends only the library's name and version, and is never made when Go is set up with private modules. See [Credential checks](docs/verification.md#credential-checks).
+
 # 2026.12.31.2
 
 A reviewer that declines a review no longer blocks the ticket as if it had asked for a change. It ends its reply with `Verdict: not reviewed`, and the next reviewer in the usual order reviews the whole change. The PR lists it as unavailable, with the reason "declined the review". If nobody can do the review, the ticket still fails. A stand-in for the design or security review now gets that review's own last findings instead of every round's, so a long ticket still fits. See [When a reviewer is unavailable](docs/verification.md#when-a-reviewer-is-unavailable).

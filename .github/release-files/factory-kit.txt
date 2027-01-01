@@ -172,6 +172,7 @@ source scripts/signal.ts
 source scripts/stage.ts
 source scripts/sync-factory.py
 source scripts/test_cleanup.py
+source scripts/test_scan.py
 source scripts/test_sync.py
 source scripts/test_workflow.py
 source scripts/ticket.ts

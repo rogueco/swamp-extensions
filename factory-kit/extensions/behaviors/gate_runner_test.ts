@@ -2364,6 +2364,63 @@ Deno.test("an inherited credential in a removed line blocks outbound review", ()
       "credential",
     );
   }));
+
+Deno.test("a made-up password blocks outbound review only when the change adds it", () =>
+  repository(async (workingDir, git) => {
+    const file = workingDir + "/login_test.go";
+    const line = (value: string) =>
+      "body: `" + JSON.stringify({ email: "admin@example.com", ["pass" + "word"]: value }) + "`,\n";
+    const old = line("wrong-" + "password"), kept = line("other-" + "password");
+    const commit = async (text: string) => {
+      await Deno.writeTextFile(file, text);
+      await git("add", "login_test.go");
+      await git("commit", "-qm", "change");
+      return await git("rev-parse", "HEAD");
+    };
+    const diffBase = await commit(old + "one\n" + kept);
+    const controller = await Deno.makeTempDir();
+    const run = reviewCliDeps.run, exec = copilotDeps.exec;
+    let sent: string[] = [];
+    const reply = { success: true, code: 0, stdout: "Verdict: approve", stderr: "" };
+    reviewCliDeps.run = (binary) => {
+      sent.push(binary);
+      return Promise.resolve({
+        ...reply,
+        stdout: JSON.stringify({ status: "SUCCESS", response: reply.stdout }),
+      });
+    };
+    copilotDeps.exec = (binary) => {
+      sent.push(binary);
+      return Promise.resolve(reply);
+    };
+    const attempts = (commitSha: string) => {
+      const input = { workingDir, diffBase, prompt: "Review" };
+      const review = { workingDir, diffBase, workItem: "sample", commitSha };
+      return [
+        () => prepareReview({ ...review, runId: crypto.randomUUID() }, controller),
+        () => callAgyCli(input),
+        () => callCopilotCli({ ...input, model: "test", requireVerdict: true }),
+      ];
+    };
+    try {
+      for (const attempt of attempts(await commit("two\n" + kept))) await attempt();
+      assertEquals(sent, ["agy", "copilot"]);
+      sent = [];
+      const added = old + "one\n" + kept + line("new-" + "password");
+      const moved = "one\n" + kept + old;
+      for (const text of [added, moved]) {
+        for (const attempt of attempts(await commit(text))) {
+          await assertRejects(attempt, Error, "possible credential");
+        }
+      }
+      assertEquals(sent, []);
+    } finally {
+      reviewCliDeps.run = run;
+      copilotDeps.exec = exec;
+      await Deno.remove(controller, { recursive: true });
+    }
+  }));
+
 Deno.test("removing a WHERE on a separate line triggers destructive approval", () =>
   repository(async (workingDir, git) => {
     await Deno.writeTextFile(workingDir + "/file.txt", "DELETE FROM widgets\nWHERE id = $1;\n");
