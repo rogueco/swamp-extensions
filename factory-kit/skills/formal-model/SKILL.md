@@ -31,6 +31,9 @@ Use a trailing slash for a directory. A fault for a single temporal property
 sets `"temporal":true`. Keep bespoke multi-module runners in trusted workflow gates.
 Never include a command in a model declaration. If the case needs a new mapping
 after approval, prepare the corrected mapping for approval and continue independent checks.
+The council repair has one exception. It may add faults to an approved model without an
+escalation. Commit each new configuration, list it in the model's `factory-model.json`
+and change nothing else in that file. The factory asks the owner before any gate runs it.
 The final gates rerun the approved configurations on the final commit.
 Reserve their share of the budget and avoid repeating a full run during build.
 

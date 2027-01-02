@@ -115,6 +115,16 @@ swamp workflow signal <wait-id> --payload '{"decision":"approve","commitSha":"<f
 swamp workflow resume @rogueco/factory-deliver --run <run-id> --json
 ```
 
+Only SQL that the ticket adds or changes needs approval. A statement already on the
+target branch passes if the ticket changes nothing in the statement or in the function that
+runs it. Outside a function, the lines beside it count, up to a blank line. Moving the
+statement, copying it, uncommenting it or renaming its file counts as a change. The file
+still gets a full review that the builder's model cannot do alone.
+
+The check finds functions by indentation and does not follow calls between them. If a
+ticket adds a new caller for an old delete, or changes a value that another function passes
+to it, only the reviewers can catch that.
+
 Use `reject` with a reason to block the change. The same head reuses its
 receipt. A repair that retains destructive SQL needs new approval. The check covers
 SQL including shell commands such as `psql --dbname=prod -c` and common migration helpers such as `drop_table`, `op.drop_column`,
@@ -122,6 +132,22 @@ SQL including shell commands such as `psql --dbname=prod -c` and common migratio
 such as `DELETE FROM tasks WHERE id = $1` passes. Broader predicates still
 need review. Detection is a text heuristic. Dynamic queries can escape it. Run tests and migrations
 against isolated data, since build commands and checks can precede this wait.
+
+## Faults added during a repair
+
+A reviewer may ask for one more planted fault in a model the design already approved. The
+repair commits its configuration and lists it in that model's `factory-model.json`. In
+Guided and Delegated the run then waits at `model-list-approval`, and no check uses the new
+entry before the answer. Full Delivery parks.
+
+The ticket's `model-additions-` record names the commit, and the model, configuration and
+invariant of each new fault. Approve or reject that exact commit with the same payload as
+[destructive SQL](#destructive-sql), then resume the run. After approval, the later checks
+run the longer list and the final reviewers see it. After a rejection the run stops before
+the final checks.
+
+Only new faults qualify. A new model, a removed fault, or a change to the module, paths or
+configurations still needs an approved design. Faults added after the council repair do too.
 
 ## Automatic publication
 

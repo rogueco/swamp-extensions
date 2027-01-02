@@ -9,7 +9,7 @@ ProtectedXS == d.scope \in {"sensitive-xs", "upgraded-xs"}
 Enabled == IF (d.scope = "routine-xs" /\ (d.lane # "full-delivery" \/ Mutation = "TrustFullXS")) \/ (Mutation = "SkipProtectedXS" /\ ProtectedXS)
            THEN {"ddd","outcome"} ELSE Seats
 Receipts(h) == [seat \in Seats |-> h]
-Stages == {"ticket", "design", "planned", "build", "mechanical", "council", "council-repair",
+Stages == {"ticket", "design", "planned", "build", "mechanical", "council", "council-repair", "model-list",
            "verify", "final-repair", "final-review", "security", "await-pr", "draft-pr", "blocked"}
 
 Init ==
@@ -21,7 +21,7 @@ Init ==
          material |-> FALSE, authority |-> "none", publisher |-> "none", security |-> FALSE, valid |-> FALSE, approved |-> FALSE,
          fast |-> FALSE, mechanical |-> 0, council |-> 0, final |-> 0,
          scope |-> scope, required |-> (scope # "routine-xs" \/ lane = "full-delivery"), verifier |-> "none", reviewed |-> FALSE,
-         design |-> 1, approval |-> 0, designRead |-> 0, sqlApproval |-> 0, head |-> 1, checked |-> 0,
+         design |-> 1, approval |-> 0, designRead |-> 0, sqlApproval |-> 0, added |-> 0, addApproval |-> 0, head |-> 1, checked |-> 0,
          snapshot |-> 0, receipts |-> Receipts(0), pushed |-> 0,
          checks |-> FALSE, matches |-> FALSE, restarts |-> 0, authorized |-> 0, synced |-> FALSE]
 
@@ -96,8 +96,19 @@ Council ==
 
 CouncilRepair ==
   /\ d.stage = "council-repair"
-  /\ (Stop \/ d' = [d EXCEPT !.council = @ + 1, !.head = @ + 1, !.stage = "verify"]
+  /\ (Stop
+      \/ \E adds \in BOOLEAN :
+           d' = [d EXCEPT !.council = @ + 1, !.head = @ + 1, !.added = IF adds THEN d.head + 1 ELSE 0,
+                     !.stage = IF adds /\ Mutation # "RunUnapprovedChecks" THEN "model-list" ELSE "verify"]
       \/ (Mutation = "OverrunRounds" /\ d' = [d EXCEPT !.council = @ + 1]))
+
+\* The repair added faults to an approved model. The owner decides on that commit before any
+\* check uses them. Full Delivery stops instead.
+ModelList ==
+  /\ d.stage = "model-list"
+  /\ (Stop
+      \/ (/\ d.lane # "full-delivery" \/ Mutation = "PromptForAddedChecks"
+          /\ d' = [d EXCEPT !.addApproval = d.head, !.stage = "verify"]))
 
 Verify ==
   /\ d.stage = "verify"
@@ -150,10 +161,10 @@ Restart ==
                  !.material = FALSE, !.authority = "none", !.approved = FALSE, !.approval = 0,
                  !.fast = FALSE, !.mechanical = 0, !.council = 0, !.final = 0,
                  !.security = FALSE, !.verifier = "none", !.reviewed = FALSE, !.designRead = 0,
-                 !.checked = 0, !.snapshot = 0, !.receipts = Receipts(0), !.alone = FALSE, !.objection = 0,
+                 !.added = 0, !.addApproval = 0, !.checked = 0, !.snapshot = 0, !.receipts = Receipts(0), !.alone = FALSE, !.objection = 0,
                  !.checks = FALSE, !.matches = FALSE, !.synced = FALSE]
 
-Next == Validate \/ Revise \/ Design \/ Fast \/ Mechanical \/ Council \/ CouncilRepair
+Next == Validate \/ Revise \/ Design \/ Fast \/ Mechanical \/ Council \/ CouncilRepair \/ ModelList
         \/ Verify \/ Refresh \/ FinalRepair \/ FinalReview \/ Security \/ Publication \/ Restart
         \/ (d.stage \in {"draft-pr","blocked","planned"} /\ UNCHANGED d)
 Spec == Init /\ [][Next]_d
@@ -161,7 +172,8 @@ Spec == Init /\ [][Next]_d
 TypeOK ==
   /\ d.stage \in Stages
   /\ d.receipts \in [Seats -> Nat]
-  /\ {d.design,d.approval,d.head,d.checked,d.snapshot,d.pushed,d.objection} \subseteq Nat
+  /\ {d.design,d.approval,d.head,d.checked,d.snapshot,d.pushed,d.objection,
+      d.added,d.addApproval} \subseteq Nat
   /\ d.lane \in Lanes /\ d.scope \in Scopes
   /\ d.verifier \in Providers \cup {"none"}
   /\ {d.valid,d.security,d.approved,d.fast,d.required,d.reviewed,d.checks,d.matches,
@@ -172,6 +184,7 @@ ReviewUsesDesign == d.reviewed => d.designRead = d.design
 FullCouncilRequired == (d.lane = "full-delivery" /\ d.reviewed) =>
   \A seat \in Seats : d.receipts[seat] = d.head
 DestructiveChangeApproved == (d.scope = "destructive" /\ d.reviewed) => d.sqlApproval = d.head
+AddedChecksApproved == (d.checks /\ d.added # 0) => d.addApproval = d.added
 ValidTicketBeforeWork == d.stage \notin {"ticket","blocked"} => d.valid
 NoReviewSkipped == (d.reviewed /\ d.required) => d.verifier # "none"
 OutsideReviewRespected == (d.reviewed /\ d.outside) => d.verifier # d.builder
@@ -179,7 +192,7 @@ BuilderReviewsLast == (d.reviewed /\ d.verifier = d.builder) => d.alone
 ChangeRequestStands == d.reviewed => d.objection # d.head
 DesignGateRespected == (d.lane # "design-only" /\ d.stage \notin {"ticket","design","blocked"}) => d.approved
 UnattendedFullDelivery == d.lane = "full-delivery" =>
-  (d.authority # "owner" /\ d.design = 1 /\ d.sqlApproval = 0)
+  (d.authority # "owner" /\ d.design = 1 /\ d.sqlApproval = 0 /\ d.addApproval = 0)
 RevisionRequiresOwner == (d.approved /\ d.design = 2) => d.authority = "owner"
 MaterialRequiresOwner == (d.approved /\ (d.material \/ d.lane = "guided")) => d.authority = "owner"
 PlanOnlyNeverBuilds == d.lane = "design-only" => d.stage \in {"ticket","blocked","design","planned"}

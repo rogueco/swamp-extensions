@@ -25,5 +25,7 @@ AutoPublishDelegated PublicationOptIn
 OmitDesign ReviewUsesDesign
 TrustFullXS FullCouncilRequired
 SkipSQLApproval DestructiveChangeApproved
+RunUnapprovedChecks AddedChecksApproved
+PromptForAddedChecks UnattendedFullDelivery
 UnlimitedRestarts BoundedRestarts
 RestartKeepsApproval RestartIsReauthorized

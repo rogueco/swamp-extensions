@@ -1103,6 +1103,7 @@ jobs:
             screenshots: '${{ inputs.screenshots }}'
             gateEvidence: '${{ data.latest(inputs.kitBehaviorName + "-" + inputs.workItem, "pre-gates-" + inputs.workItem).attributes }}'
             design: '${{ data.latest(inputs.kitBehaviorName, "approved-design-" + inputs.workItem).attributes }}'
+            formalPlan: '${{ data.latest(inputs.kitBehaviorName, "design-note-" + inputs.workItem).attributes.formalPlan }}'
             destructivePaths: '${{ data.latest(inputs.kitBehaviorName + "-" + inputs.workItem, "pre-gates-" + inputs.workItem).attributes.destructivePaths }}'
             response: '${{ "destructive-approval" in steps && steps["destructive-approval"].status == "succeeded" ? steps["destructive-approval"].outputs.payload : null }}'
             workItem: '${{ inputs.workItem }}'
@@ -1481,6 +1482,9 @@ jobs:
               Check all findings against work item ${{ inputs.workItem }}. Fix confirmed
               Critical, High and straightforward Medium findings together. Retain regression
               coverage, run focused tests and commit one repair. Do not push or merge.
+              Faults added to an approved model need no escalation. Commit their configurations,
+              list them in its factory-model.json and change nothing else in that file. The
+              factory then asks the owner.
 
               Ticket brief: ${{ inputs.ticketBrief + data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.criteriaSupplement }}
 
@@ -1513,6 +1517,56 @@ jobs:
             report: '${{ steps["repair-implement"].outputs.output }}'
         dependsOn:
           - step: repair-implement
+            condition:
+              type: succeeded
+        allowFailure: false
+
+      - name: check-scope-model-list
+        description: Find faults the repair added to an approved model. Full Delivery parks.
+        guard: '${{ inputs.lane == "design-only" }}'
+        task:
+          type: behavior
+          behaviorType: '@rogueco/factory-kit/delivery'
+          behaviorName: '${{ inputs.kitBehaviorName }}'
+          methodName: check_model_list
+          inputs:
+            lane: '${{ inputs.lane }}'
+            workItem: '${{ inputs.workItem }}'
+            runId: '${{ data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.formalBudgetId }}'
+            workingDir: '${{ inputs.worktreeRoot + "/" + inputs.workItem }}'
+            diffBase: '${{ data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.diffBaseRef }}'
+            formalPlan: '${{ data.latest(inputs.kitBehaviorName, "design-note-" + inputs.workItem).attributes.formalPlan }}'
+        dependsOn:
+          - step: check-scope-repair-implement
+            condition:
+              type: succeeded
+        allowFailure: false
+
+      - name: model-list-approval
+        description: Review the faults in the model-additions record and approve the exact commit that lists them, or reject it.
+        guard: '${{ inputs.lane == "full-delivery" || inputs.lane == "design-only" || size(steps["check-scope-model-list"].outputs.added) == 0 }}'
+        task: *destructive-wait
+        dependsOn:
+          - step: check-scope-model-list
+            condition:
+              type: succeeded
+        allowFailure: false
+
+      - name: approve-model-list
+        guard: '${{ inputs.lane == "design-only" }}'
+        task:
+          type: behavior
+          behaviorType: '@rogueco/factory-kit/delivery'
+          behaviorName: '${{ inputs.kitBehaviorName }}'
+          methodName: approve_model_list
+          inputs:
+            workItem: '${{ inputs.workItem }}'
+            workingDir: '${{ inputs.worktreeRoot + "/" + inputs.workItem }}'
+            diffBase: '${{ data.latest(inputs.kitBehaviorName, "orch-" + inputs.workItem).attributes.diffBaseRef }}'
+            design: '${{ data.latest(inputs.kitBehaviorName, "design-note-" + inputs.workItem).attributes }}'
+            response: '${{ steps["model-list-approval"].outputs.payload }}'
+        dependsOn:
+          - step: model-list-approval
             condition:
               type: succeeded
         allowFailure: false
@@ -1727,6 +1781,7 @@ jobs:
             screenshots: '${{ inputs.screenshots }}'
             gateEvidence: '${{ data.latest(inputs.kitBehaviorName + "-" + inputs.workItem, "gates-" + inputs.workItem).attributes }}'
             design: '${{ data.latest(inputs.kitBehaviorName, "approved-design-" + inputs.workItem).attributes }}'
+            formalPlan: '${{ data.latest(inputs.kitBehaviorName, "design-note-" + inputs.workItem).attributes.formalPlan }}'
             destructivePaths: '${{ data.latest(inputs.kitBehaviorName + "-" + inputs.workItem, "gates-" + inputs.workItem).attributes.destructivePaths }}'
             response: '${{ "final-destructive-approval" in steps && steps["final-destructive-approval"].status == "succeeded" ? steps["final-destructive-approval"].outputs.payload : null }}'
             workItem: '${{ inputs.workItem }}'

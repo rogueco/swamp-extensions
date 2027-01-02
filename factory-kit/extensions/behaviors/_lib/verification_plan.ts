@@ -31,6 +31,16 @@ export function designModels(markdown: string) {
     .map((line) => ModelPlan.parse(JSON.parse(line.trim().slice(13))));
 }
 
+/** The faults a model gains, or nothing at all if anything else about it changes. */
+export function addedFaults(approved: Plan, proposed: Plan) {
+  const text = (value: unknown) => JSON.stringify(value);
+  const kept = new Set(approved.mutations.map(text));
+  const added = proposed.mutations.filter((m) => !kept.has(text(m)));
+  const same = text({ ...proposed, mutations: [] }) === text({ ...approved, mutations: [] }) &&
+    proposed.mutations.length - added.length === approved.mutations.length;
+  return same ? added : undefined;
+}
+
 // Only the installation may narrow an inherited file mapping. Match an exact
 // function edit against both Git trees, including its surrounding context.
 const ImpactRule = z.object({
